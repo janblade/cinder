@@ -19,6 +19,6 @@ export function releaseVersionBadge(version: string | null | undefined): string 
 export function formatWindowTitle(appVersion: string | null | undefined, engineVersion?: string | null): string {
   const app = releaseVersionBadge(appVersion);
   const engine = typeof engineVersion === 'string' && engineVersion.trim() && engineVersion.trim().toLowerCase() !== 'not installed' ? engineVersion.trim() : '';
-  if (!app && !engine) return 'Strata';
-  return [app ? `Strata ${app}` : 'Strata', engine ? `Engine ${engine}` : ''].filter(Boolean).join(' · ');
+  if (!app && !engine) return 'Cinder';
+  return [app ? `Cinder ${app}` : 'Cinder', engine ? `Engine ${engine}` : ''].filter(Boolean).join(' · ');
 }

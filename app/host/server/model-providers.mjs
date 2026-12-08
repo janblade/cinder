@@ -150,7 +150,7 @@ export function createModelProviders({ directory, builtIn = [], changed = () => 
   function remove(id) { return persist(connections.filter(c => c.id !== id)); }
   function resolve(selection) {
     const connection = all().find(c => c.id === selection?.connectionId);
-    const model = connection?.models.find(m => m.id === selection?.modelId);
+    const model = connection?.models.find(m => m.id === selection?.modelId) ?? (connection?.builtIn ? connection.models[0] : undefined);   // an alias renamed in Basalt's config keeps old chats working
     if (!connection || !model) fail('This API model is no longer available. Choose another model in the chat picker.');
     return { connection, model };
   }

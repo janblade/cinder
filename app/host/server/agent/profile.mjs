@@ -564,7 +564,7 @@ export function buildProfile({ local = [], connections = [], gate = true, tools 
 /** Find the route for a chat's model choice. */
 export function routeFor(profile, choice) {
   if (!choice) return profile.defaultRoute;
-  if (choice.connectionId) return profile.routes.find(r => r.kind === 'api' && r.connectionId === choice.connectionId && r.modelId === choice.modelId) ?? null;
+  if (choice.connectionId) return profile.routes.find(r => r.kind === 'api' && r.connectionId === choice.connectionId && r.modelId === choice.modelId) ?? (choice.connectionId === 'basalt' ? profile.routes.find(r => r.connectionId === 'basalt') : null) ?? null;
   if (choice.instanceId) return profile.routes.find(r => r.kind === 'local' && r.instanceId === choice.instanceId) ?? null;
   return profile.defaultRoute;
 }

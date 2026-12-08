@@ -975,17 +975,16 @@ fn write_self_test_report(path: &str, steps: Vec<(String, bool, String)>, error:
     }
 }
 
-/// Cinder lives in `<Basalt folder>/app` and keeps everything it writes in `<Basalt folder>/app-data`, so it never touches an
-/// installed Strata's chats, settings or components. A variable the person set themselves wins.
+/// Cinder lives in `<Basalt folder>/app` and keeps everything it writes in `<Basalt folder>/app-data`. This is unconditional, and
+/// STRATA_* values meant for an installed Strata are replaced or dropped: Cinder must never open Strata's chats, settings or engine.
 #[cfg(windows)]
 fn own_folders() {
-    let Some(root) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.to_path_buf())) else { return };
-    if !root.join("basalt_config.json").exists() {
-        return;
-    }
+    let Some(root) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.to_path_buf())) else { std::process::exit(1) };
     let data = root.join("app-data");
+    for name in ["STRATA_CONTROL_DIR", "STRATA_HARNESS_DIR", "STRATA_INSTALL_DIR", "STRATA_RUNTIME_DIR", "STRATA_DATA_DIR", "STRATA_TERMINAL_SETTINGS_FILE"] {
+        std::env::remove_var(name);
+    }
     for (name, path) in [
-        ("BASALT_DIR", root.clone()),
         ("STRATA_DESKTOP_DATA_DIR", data.clone()),
         ("STRATA_HOME", data.join("host")),
         ("STRATA_COMPONENTS_DIR", data.join("components")),
@@ -995,9 +994,10 @@ fn own_folders() {
         ("STRATA_TUNE_DIR", data.join("tuning")),
         ("STRATA_TIMESKIP_DIR", data.join("time-skip")),
     ] {
-        if std::env::var_os(name).is_none() {
-            std::env::set_var(name, path);
-        }
+        std::env::set_var(name, path);
+    }
+    if std::env::var_os("BASALT_DIR").is_none() {
+        std::env::set_var("BASALT_DIR", root);
     }
 }
 

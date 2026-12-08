@@ -26,7 +26,7 @@ import { lazyScreen, useLoadedModule } from '../lib/lazy-screen';
 // The start screen is Chat. Every other screen loads the first time it is opened (7.1), so the first start reads and runs less code.
 const loadSetup = () => import('../screens/Setup');
 const loadSettings = () => import('../screens/Settings');
-const ModelRunScreen = lazyScreen(() => import('../screens/ModelRun'), (m) => m.ModelRunScreen);
+const BasaltScreen = lazyScreen(() => import('../screens/Basalt'), (m) => m.BasaltScreen);
 const ServingScreen = lazyScreen(() => import('../screens/Serving'), (m) => m.ServingScreen);
 const MonitorScreen = lazyScreen(() => import('../screens/Monitor'), (m) => m.MonitorScreen);
 const TasksScreen = lazyScreen(() => import('../screens/Tasks'), (m) => m.TasksScreen);
@@ -223,7 +223,7 @@ function RouteView({ route }: {
             return <ChatScreen />;
         case 'models':
         case 'tuning':
-            return <ModelRunScreen />;
+            return <BasaltScreen />;
         case 'serving':
             return <ServingScreen />;
         case 'monitor':

@@ -152,7 +152,8 @@ const trackChatSave = fn => {
 };
 const helperRecords = createHelperRecords(chatStore.root);
 /* The engine this app runs: it starts with the host, its model loads at the first message, and it ends with the host. */
-const basalt = await createBasalt({ home: store.HOME, log: line => console.log(line) });
+const basalt = await createBasalt({ home: store.HOME, log: line => console.log(line), changed: () => hub.send('providers', withPictureAnswers(modelProviders.list())) });
+const basaltChoice = () => basalt.connection ? { connectionId: basalt.connection.id, modelId: basalt.connection.models[0].id } : null;
 if (basalt.connection && !store.get().setup.complete) store.update({ setup: { ...store.get().setup, complete: true } });   // the first-run wizard installs Strata's engine
 const modelProviders = createModelProviders({ directory: store.DATA_DIR, builtIn: basalt.connection ? [basalt.connection] : [], knownThinks: (connection, modelId) => visionProbe.knownThinks(connection, modelId), changed: value => hub.send('providers', withPictureAnswers(value)) });
 const imageModels = createImageModels({ dataDir: store.DATA_DIR, modelsDir: () => store.MODELS_DIR, real: models.REAL, changed: value => hub.send('image-models', value) });
@@ -584,7 +585,7 @@ const execFileAsync = promisify(execFile);
    What Strata puts in front of every conversation. Counted so the context
    breakdown can show where the window actually goes rather than reporting a
    single opaque total. */
-const SYSTEM_PROMPT = `You are Strata, a local inference assistant running entirely on this computer.
+const SYSTEM_PROMPT = `You are Cinder, a local inference assistant running entirely on this computer.
 Answer plainly and briefly. Use only tools actually offered to you. Ask for file content when no file tool is available.
 Say when you do not know. Never claim to have done something you have not done.`;
 
@@ -1117,7 +1118,7 @@ const runAgentTask = createAgentTaskRunner({
   choice: () => {
     try { return { instanceId: native.resolveInstance(native.state().defaultId).id }; } catch { /* no local model is ready */ }
     const [connectionId, ...rest] = String(process.env.STRATA_TASK_REMOTE_MODEL ?? '').split(':');
-    return connectionId && rest.length ? { connectionId, modelId: rest.join(':') } : null;
+    return connectionId && rest.length ? { connectionId, modelId: rest.join(':') } : basaltChoice();
   },
 });
 const tasks = createTaskService({
@@ -1127,7 +1128,7 @@ const tasks = createTaskService({
   run: async (task, signal) => {
     if (agent.status().state !== 'unavailable') { const agentResult = await runAgentTask(task, signal); if (agentResult) return agentResult; }
     let text = '', failure = null, demo = !models.REAL;
-    await runTurn({ message: task.prompt, signal, client: `Task: ${task.title}`, onFrame: frame => {
+    await runTurn({ message: task.prompt, signal, remoteModel: native.hasLive() ? null : basaltChoice(), client: `Task: ${task.title}`, onFrame: frame => {
       if (frame.type === 'delta') text += frame.text ?? '';
       if (frame.type === 'start') demo = !!frame.demo;
       if (frame.type === 'error') failure = frame.message;
@@ -1480,6 +1481,12 @@ async function api(req, res, path, method, url) {
   // Credentials are handled only on the host. Responses and events expose a key-set flag.
   return error(res,404,'Unknown native control action.');}catch(e){return error(res,/Finish|Unload|running|current operation/.test(e.message)?409:400,e.message,{...(e.code&&typeof e.code==='string'?{code:e.code}:{}),...(e.details?{details:String(e.details)}:{})});}}
 
+  if (path === '/api/basalt' && method === 'GET') return json(res, 200, await basalt.state());
+  if (path === '/api/basalt/context' && method === 'POST') {
+    const body = await readBody(req);
+    try { await basalt.setContext(String(body.model), Number(body.context)); return json(res, 200, await basalt.state()); }
+    catch (err) { return error(res, 409, err.message); }
+  }
   if (path === '/api/model-providers' && method === 'GET') return json(res, 200, withPictureAnswers(modelProviders.list()));
   if (path === '/api/model-providers/discover' && method === 'POST') {
     const body = await readBody(req);
@@ -1631,7 +1638,7 @@ async function api(req, res, path, method, url) {
     const root = resolve(timeskip.stateDir());
     if (!cwd || !resolve(cwd).startsWith(root + sep)) return error(res, 400, 'That folder is not part of a Time-skip run.');
     const runId = resolve(cwd).slice(root.length + 1).split(sep)[0];
-    const chosen = timeskipChoices.get(runId) ?? (() => { try { return { instanceId: native.resolveInstance(native.state().defaultId).id }; } catch { return null; } })();
+    const chosen = timeskipChoices.get(runId) ?? (() => { try { return { instanceId: native.resolveInstance(native.state().defaultId).id }; } catch { return basaltChoice(); } })();
     if (!chosen) return error(res, 503, 'Load a model first, then try Time-skip again.');
     const chatId = `timeskip:${randomBytes(6).toString('hex')}`;
     // The answer is a stream that starts at once and carries a beat every 15 s: a turn on a slow computer can run for many minutes with
@@ -3037,7 +3044,7 @@ async function staticFile(req, res, path) {
   if (!existsSync(DIST)) {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end(
-      `<!doctype html><meta charset="utf-8"><title>Strata</title>
+      `<!doctype html><meta charset="utf-8"><title>Cinder</title>
        <body style="font:16px/1.6 -apple-system,system-ui;background:#0e1113;color:#eef1f3;padding:48px">
        <h1 style="margin:0 0 8px">Strata host is running</h1>
        <p style="color:#8e979f">No built web app found at <code>${DIST}</code>.</p>
@@ -3096,7 +3103,7 @@ server.on('error', error => {
 server.listen(PORT, HOST, () => {
   if (process.send) process.send({ type: 'strata-ready', port: PORT });
   // Engines a lost owner left behind (an earlier crash, an older version): ended after a PID + start time + command-line check.
-  basalt.start();
+  void basalt.start();
   if (control && process.env.STRATA_PACKAGED === '1') control.cleanup().catch(() => {});
   // A9: the first read of this PC (the graphics cards, the engine, the models: a few seconds) starts now, while the window is still opening,
   // instead of when the first page asks. The first-run "Your model" step then often finds the list ready. It reads only; nothing is downloaded.
@@ -3110,12 +3117,12 @@ const shutdown = async () => {
   if(stopping)return;stopping=true;
   clearInterval(housekeepingTimer);
   clearInterval(taskTimer);tasks.close();
-  basalt.stop();
   const timeout=setTimeout(()=>process.exit(0),control?45000:10000);timeout.unref();   // stopping an engine through Control: drained (15 s), then ended; the shell's deadline is longer
   server.close();
   // #6661: drain any in-flight or queued chat saves to disk before tearing down sockets and exiting.
   await drainChatStore(chatStore, { inFlight: inFlightChatSaves, timeoutMs: CHAT_DRAIN_MS });
   server.closeAllConnections?.();
+  basalt.stop();   // after the drain, so an answer in progress is not saved as a connection error
   await Promise.allSettled([localShare.stop(),cloudflare.stop(),native.close(),agent.close(),visualBrowser.close()]);
   cognitiveMemoryStore.close();
   workspaceIndexManager.close();

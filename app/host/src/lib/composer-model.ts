@@ -14,7 +14,7 @@ export function chosenRemote(providers: ModelProviders | null | undefined, remot
 
 /** The app's own engine (Basalt) as a chat's model: what a chat that picked nothing uses. Null when the engine is not set up. */
 export function builtInChoice(providers: ModelProviders | null | undefined): RemoteModelSelection | null {
-  const connection = providers?.connections.find(c => c.builtIn);
+  const connection = providers?.connections?.find(c => c.builtIn);
   return connection?.models.length ? { connectionId: connection.id, modelId: connection.models[0].id } : null;
 }
 

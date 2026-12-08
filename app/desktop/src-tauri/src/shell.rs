@@ -168,16 +168,16 @@ pub fn clean_text(text: &str, max: usize) -> String {
 /// The tray menu: (open, quit, tooltip), in the app's language.
 pub fn tray_labels(language: &str) -> (&'static str, &'static str, &'static str) {
     match language {
-        "zh" => ("打开 Strata", "退出 Strata", "Strata"),
-        "ja" => ("Strata を開く", "Strata を終了", "Strata"),
-        "de" => ("Strata öffnen", "Strata beenden", "Strata"),
-        "fr" => ("Ouvrir Strata", "Quitter Strata", "Strata"),
-        "es" => ("Abrir Strata", "Salir de Strata", "Strata"),
-        "ru" => ("Открыть Strata", "Выйти из Strata", "Strata"),
-        "pt" => ("Abrir o Strata", "Sair do Strata", "Strata"),
-        "ko" => ("Strata 열기", "Strata 종료", "Strata"),
-        "he" => ("פתיחת Strata", "יציאה מ-Strata", "Strata"),
-        _ => ("Open Strata", "Quit Strata", "Strata"),
+        "zh" => ("打开 Cinder", "退出 Cinder", "Cinder"),
+        "ja" => ("Cinder を開く", "Cinder を終了", "Cinder"),
+        "de" => ("Cinder öffnen", "Cinder beenden", "Cinder"),
+        "fr" => ("Ouvrir Cinder", "Quitter Cinder", "Cinder"),
+        "es" => ("Abrir Cinder", "Salir de Cinder", "Cinder"),
+        "ru" => ("Открыть Cinder", "Выйти из Cinder", "Cinder"),
+        "pt" => ("Abrir o Cinder", "Sair do Cinder", "Cinder"),
+        "ko" => ("Cinder 열기", "Cinder 종료", "Cinder"),
+        "he" => ("פתיחת Cinder", "יציאה מ-Cinder", "Cinder"),
+        _ => ("Open Cinder", "Quit Cinder", "Cinder"),
     }
 }
 
@@ -290,7 +290,7 @@ pub fn windows_autostart_args(exe: &str, enabled: bool) -> Vec<String> {
             "add".into(),
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run".into(),
             "/v".into(),
-            "Strata".into(),
+            "Cinder".into(),
             "/t".into(),
             "REG_SZ".into(),
             "/d".into(),
@@ -302,7 +302,7 @@ pub fn windows_autostart_args(exe: &str, enabled: bool) -> Vec<String> {
             "delete".into(),
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run".into(),
             "/v".into(),
-            "Strata".into(),
+            "Cinder".into(),
             "/f".into(),
         ]
     }
