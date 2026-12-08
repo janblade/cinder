@@ -152,7 +152,7 @@ const trackChatSave = fn => {
 };
 const helperRecords = createHelperRecords(chatStore.root);
 /* The engine this app runs: it starts with the host, its model loads at the first message, and it ends with the host. */
-const basalt = await createBasalt({ home: store.HOME, log: line => console.log(line), changed: () => hub.send('providers', withPictureAnswers(modelProviders.list())) });
+const basalt = await createBasalt({ home: store.HOME, answering: () => modelProviders.active() > 0 || agent.busyChats() > 0, log: line => console.log(line), changed: () => hub.send('providers', withPictureAnswers(modelProviders.list())) });
 const basaltChoice = () => basalt.connection ? { connectionId: basalt.connection.id, modelId: basalt.connection.models[0].id } : null;
 if (basalt.connection && !store.get().setup.complete) store.update({ setup: { ...store.get().setup, complete: true } });   // the first-run wizard installs Strata's engine
 const modelProviders = createModelProviders({ directory: store.DATA_DIR, builtIn: basalt.connection ? [basalt.connection] : [], knownThinks: (connection, modelId) => visionProbe.knownThinks(connection, modelId), changed: value => hub.send('providers', withPictureAnswers(value)) });
@@ -731,7 +731,7 @@ async function runRemoteTurn({ selection, message, history, images = [], thinkin
     const appliedSkills = selectSkills(skillState, message, workspaceId);
     entry = serving.open({ client: 'Strata chat', endpoint: connection.protocol === 'anthropic' ? '/messages' : connection.protocol === 'openai-responses' ? '/responses' : '/chat/completions', model: `${connection.name} · ${model.name}`, cancel: () => controller.abort(new DOMException('Cancelled by the user', 'AbortError')) });
     serving.mark(entry.id, { state: 'generating' });
-    const result = await modelProviders.stream({ selection, message: withSkills(skillState, message, workspaceId), history: historyWithSkills(skillState, history, workspaceId), images, thinking, signal: requestSignal, systemPrompt: ['You are Strata, a helpful assistant. Answer clearly. Do not claim to have read files or performed actions unless their results are included in the conversation.', userRules.promptBlock()].filter(Boolean).join('\n\n'), onFrame: frame => {
+    const result = await modelProviders.stream({ selection, message: withSkills(skillState, message, workspaceId), history: historyWithSkills(skillState, history, workspaceId), images, thinking, signal: requestSignal, systemPrompt: ['You are Cinder, a helpful assistant. Answer clearly. Do not claim to have read files or performed actions unless their results are included in the conversation.', userRules.promptBlock()].filter(Boolean).join('\n\n'), onFrame: frame => {
       if (frame.type === 'start') noteSkillUse(appliedSkills);
       if (frame.type === 'done') serving.mark(entry.id, { tokensIn: frame.tokensIn, tokensOut: frame.tokensOut, usageSource: frame.usageSource });
       onFrame({ ...frame, requestId: entry.id, model: model.name, contextMax: model.contextMax, remoteModel: true, ...(frame.type === 'start' ? { skills: appliedSkills.map(s => s.name) } : {}) });
@@ -1395,6 +1395,28 @@ async function api(req, res, path, method, url) {
       return error(res, 400, e.message ?? 'Workspace search failed.');
     }
   }
+  if (path === '/api/basalt' && method === 'GET') return json(res, 200, await basalt.state());
+  if (path === '/api/basalt' && method === 'POST') {
+    if (!basalt.connection) return error(res, 409, 'Basalt is not set up.');
+    const body = await readBody(req), id = String(body.model);
+    try {
+      if (body.action === 'context') await basalt.setContext(id, Number(body.context));
+      else if (body.action === 'default') await basalt.setDefault(id);
+      else if (body.action === 'remove') await basalt.remove(id);
+      else if (body.action === 'download') await basalt.download(id);
+      else return error(res, 400, 'Unknown action.');
+      return json(res, 200, await basalt.state());
+    } catch (err) { return error(res, 409, err.message); }
+  }
+  // The app's Downloads list shows Basalt's models (this app has no Strata Control to ask).
+  const basaltDownload = basalt.connection && /^\/api\/native\/downloads(?:\/(clear|([a-z0-9.-]+)\/(pause|resume|cancel)))?$/.exec(path);
+  if (basaltDownload) {
+    const [, rest, id, action] = basaltDownload;
+    if (method === 'GET' && !rest) return json(res, 200, basalt.downloads.list());
+    if (method !== 'POST' || !rest) return error(res, 405, 'Not offered here.');
+    try { if (rest === 'clear') basalt.downloads.clear(); else if (action === 'resume') await basalt.download(id); else await basalt.downloads[action](id); return json(res, 200, basalt.downloads.list()); }
+    catch (err) { return error(res, 409, err.message); }
+  }
   if(path.startsWith('/api/native')){try{
   if(path==='/api/native'&&method==='GET')return json(res,200,await native.refresh(url.searchParams.get('refresh')==='1'));
   if(path==='/api/native'&&method==='PATCH')return json(res,200,await native.configure(await readBody(req)));
@@ -1481,12 +1503,6 @@ async function api(req, res, path, method, url) {
   // Credentials are handled only on the host. Responses and events expose a key-set flag.
   return error(res,404,'Unknown native control action.');}catch(e){return error(res,/Finish|Unload|running|current operation/.test(e.message)?409:400,e.message,{...(e.code&&typeof e.code==='string'?{code:e.code}:{}),...(e.details?{details:String(e.details)}:{})});}}
 
-  if (path === '/api/basalt' && method === 'GET') return json(res, 200, await basalt.state());
-  if (path === '/api/basalt/context' && method === 'POST') {
-    const body = await readBody(req);
-    try { await basalt.setContext(String(body.model), Number(body.context)); return json(res, 200, await basalt.state()); }
-    catch (err) { return error(res, 409, err.message); }
-  }
   if (path === '/api/model-providers' && method === 'GET') return json(res, 200, withPictureAnswers(modelProviders.list()));
   if (path === '/api/model-providers/discover' && method === 'POST') {
     const body = await readBody(req);
@@ -3122,6 +3138,7 @@ const shutdown = async () => {
   // #6661: drain any in-flight or queued chat saves to disk before tearing down sockets and exiting.
   await drainChatStore(chatStore, { inFlight: inFlightChatSaves, timeoutMs: CHAT_DRAIN_MS });
   server.closeAllConnections?.();
+  void basalt.downloads?.close();
   basalt.stop();   // after the drain, so an answer in progress is not saved as a connection error
   await Promise.allSettled([localShare.stop(),cloudflare.stop(),native.close(),agent.close(),visualBrowser.close()]);
   cognitiveMemoryStore.close();

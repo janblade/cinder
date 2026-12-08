@@ -193,7 +193,11 @@ export function createModelProviders({ directory, builtIn = [], changed = () => 
     const models = [...new Map(rows.filter(m => text(m.id, 256)).map(m => [m.id, { id: text(m.id, 256), name: text(m.display_name ?? m.name) || text(m.id, 256), contextMax: numeric(m.context_length ?? m.max_context_length ?? m.context_window), maxOutput: numeric(m.max_output_tokens ?? m.max_completion_tokens ?? m.top_provider?.max_completion_tokens), vision: modelReadsPictures(m), reasoning: modelSupportsReasoning(m) }])).values()];
     return { models: models.sort((a, b) => a.name.localeCompare(b.name)) };
   }
-  async function stream({ selection, message, history = [], systemPrompt = '', images = [], thinking, signal, onFrame }) {
+  let streaming = 0;
+  /** How many answers of the plain chat are being written. */
+  const active = () => streaming;
+  async function stream(request) { streaming++; try { return await streamOne(request); } finally { streaming--; } }
+  async function streamOne({ selection, message, history = [], systemPrompt = '', images = [], thinking, signal, onFrame }) {
     const { connection, model } = resolve(selection);
     const started = Date.now();
     // Pictures only go to OpenAI-style servers (the one protocol every local server shares); other protocols keep the text.
@@ -208,7 +212,7 @@ export function createModelProviders({ directory, builtIn = [], changed = () => 
         : { model: model.id, messages: [...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []), ...messages], stream: true, ...(['openai', 'deepseek', 'openrouter', 'google', 'moonshotai'].includes(connection.provider) || connection.builtIn ? { stream_options: { include_usage: true } } : {}) };
     // Match the native composer's effort names. Unknown support and other protocols keep provider defaults.
     const choice = typeof thinking === 'string' ? thinking.toLowerCase() : '';
-    const efforts = connectionReasoningEfforts(connection, { reasoning: model.reasoning ?? knownThinks(connection, model.id) });
+    const efforts = connectionReasoningEfforts(connection, { id: model.id, reasoning: model.reasoning ?? knownThinks(connection, model.id) });
     if (efforts && Object.hasOwn(efforts, choice)) {
       const effort = efforts[choice];
       switch (connectionReasoningFormat(connection)) {
@@ -294,5 +298,5 @@ export function createModelProviders({ directory, builtIn = [], changed = () => 
   }
   /** Connections WITH their keys, for the host's own agent bridge only; never serialised to a client. */
   function withSecrets() { return all().map(c => ({ ...c, models: c.models.map(m => ({ ...m })) })); }
-  return { list, save, remove, discover, resolve, stream, withSecrets };
+  return { list, save, remove, discover, resolve, stream, active, withSecrets };
 }

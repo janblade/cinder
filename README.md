@@ -8,7 +8,7 @@ Cinder is a personal project. It is not made or endorsed by the Strata or Basalt
 
 ## State
 
-Early. Chat, pictures and the context size setting work. Downloading and switching models is not there yet, the Monitor page does not read Basalt, and some texts still say Strata.
+Early. Chat, pictures, the context size, and downloading, switching and deleting models work. The Monitor page does not read Basalt yet, and some texts still say Strata.
 
 ## Build
 

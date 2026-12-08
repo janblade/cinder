@@ -8,7 +8,7 @@ import type { ApiModel, ModelConnection, ModelProviders, RemoteModelSelection } 
 export function chosenRemote(providers: ModelProviders | null | undefined, remote: RemoteModelSelection | null | undefined): { model: ApiModel; connection: ModelConnection } | null {
   if (!remote) return null;
   const connection = providers?.connections.find(c => c.id === remote.connectionId);
-  const model = connection?.models.find(m => m.id === remote.modelId);
+  const model = connection?.models.find(m => m.id === remote.modelId) ?? (connection?.builtIn ? connection.models[0] : undefined);
   return connection && model ? { model, connection } : null;
 }
 
