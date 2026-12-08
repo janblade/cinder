@@ -1400,7 +1400,10 @@ async function api(req, res, path, method, url) {
     if (!basalt.connection) return error(res, 409, 'Basalt is not set up.');
     const body = await readBody(req), id = String(body.model);
     try {
-      if (body.action === 'context') await basalt.setContext(id, Number(body.context));
+      if (body.action === 'settings') await basalt.setSettings(id, body.values);
+      else if (body.action === 'load') await basalt.load(id);
+      else if (body.action === 'unload') await basalt.unload(id);
+      else if (body.action === 'file') await basalt.addFile(body.path);
       else if (body.action === 'default') await basalt.setDefault(id);
       else if (body.action === 'remove') await basalt.remove(id);
       else if (body.action === 'download') await basalt.download(id);

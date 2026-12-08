@@ -8,25 +8,25 @@ import { join } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-const common = { gpu: '0', 'idle-unload': 600, 'fit-max-tokens': true, 'max-running': 1, 'checkpoint-pool-mib': 1024 };
+export const common = { gpu: '0', 'idle-unload': 600, 'fit-max-tokens': true, 'max-running': 1, 'checkpoint-pool-mib': 1024 };
 const pack = (repo, commit, file, size, sha256) => ({ file, size, sha256, url: `https://huggingface.co/${repo}/resolve/${commit}/${file}` });
 export const CATALOG = [
-  { id: 'qwen4-35b-a3b', name: 'Qwen4 35B', about: 'Chat, coding and pictures.', vramGb: 16, ramGb: 48, maxContext: 1048576,
+  { id: 'qwen4-35b-a3b', name: 'Qwen4 35B', about: 'Chat, coding and pictures.', vramGb: 16, ramGb: 48, maxContext: 1048576, pictures: true, drafters: true, ramTiers: true, table: 13, kv: ['int8', 'fp16', 'nvfp4'],
     ...pack('jesdga/Qwen4-35B-A3B-Basalt', '3d1e574e197542d0609eb1a29729cdb6e8498602', 'Qwen4-35B-A3B-NVFP4.basalt', 34384266513, '09bc931b1a7b8e2544fcc2b9d8c567f72e778fd4b4cbad0d7c21f7a74e3d07c0'),
     entry: { ...common, 'max-context': 262144, kv: 'int8', 'ple-io': 'direct', vision: 'dynamic', 'resident-budget-gib': 10 } },
-  { id: 'gemma-4-26b', name: 'Gemma 4 26B', about: 'Chat and pictures, by Google.', vramGb: 16, ramGb: 32, maxContext: 262144,
+  { id: 'gemma-4-26b', name: 'Gemma 4 26B', about: 'Chat and pictures, by Google.', vramGb: 16, ramGb: 32, maxContext: 262144, pictures: true, kv: ['fp8', 'fp16'],
     ...pack('jesdga/Gemma-4-Basalt', 'aec7c37c4ed2c0066d56d8597aa064f0114c81e6', 'Gemma-4-26B-A4B-it-NVFP4-F8.basalt', 18425226881, '47b5c5a4fcabee663544a4a6b1f7551bfe780b4925b02b6f1cd0ff5ae8e2db9d'),
     entry: { ...common, 'max-context': 131072, kv: 'fp8', vision: 'dynamic' } },
-  { id: 'gemma-4-12b', name: 'Gemma 4 12B', about: 'Text only, by Google. The smallest download.', vramGb: 16, ramGb: 16, maxContext: 131072,
+  { id: 'gemma-4-12b', name: 'Gemma 4 12B', about: 'Text only, by Google. The smallest download.', vramGb: 16, ramGb: 16, maxContext: 131072, kv: ['fp8', 'fp16'],
     ...pack('jesdga/Gemma-4-Basalt', 'aec7c37c4ed2c0066d56d8597aa064f0114c81e6', 'Gemma-4-12B-it-F8.basalt', 14386134288, 'd6d9f4bcf403670d2de631fb151ddc48d4d4dc3308c34c98248938675188d2b8'),
     entry: { ...common, 'max-context': 65536, kv: 'fp8' } },
-  { id: 'inkling-2-mini', name: 'Inkling 2 Mini', about: 'Chat and pictures, by Thinking Machines Lab.', vramGb: 16, ramGb: 32, maxContext: 1048576,
+  { id: 'inkling-2-mini', name: 'Inkling 2 Mini', about: 'Chat and pictures, by Thinking Machines Lab.', vramGb: 16, ramGb: 32, maxContext: 1048576, pictures: true, kv: ['fp8', 'fp16', 'int8', 'nvfp4'],
     ...pack('jesdga/Inkling-2-Mini-Basalt', '9a5ef396a53796613dac88d671324d4d987e349c', 'Inkling-2-Mini-NVFP4-MX8.basalt', 19606374189, '28ec70723feaa037942a02f55b9d5e898276f3e62a3b1fa083745f932a041b99'),
     entry: { ...common, 'max-context': 131072, kv: 'fp8', vision: 'dynamic' } },
-  { id: 'qwen3.8-27b', name: 'Qwen3.8 27B', about: 'Chat, coding and pictures.', vramGb: 24, ramGb: 32, maxContext: 262144,
+  { id: 'qwen3.8-27b', name: 'Qwen3.8 27B', about: 'Chat, coding and pictures.', vramGb: 24, ramGb: 32, maxContext: 262144, pictures: true, kv: ['int8', 'fp16', 'nvfp4'],
     ...pack('jesdga/Qwen3.8-27B-Basalt', '10c9a90e0bf9e0809c37ae439c735647b835b74e', 'Qwen3.8-27B-QUASAR-NVFP4.basalt', 21149505930, '5ec89e71b4bd461a5abf607825d3cd99e74d2476b8ba087fd690f09a067919ba'),
     entry: { ...common, 'max-context': 65536, kv: 'int8', vision: 'dynamic' } },
-  { id: 'gemma-4-31b', name: 'Gemma 4 31B', about: 'Chat and pictures, by Google.', vramGb: 32, ramGb: 32, maxContext: 262144,
+  { id: 'gemma-4-31b', name: 'Gemma 4 31B', about: 'Chat and pictures, by Google.', vramGb: 32, ramGb: 32, maxContext: 262144, pictures: true, kv: ['fp8', 'fp16'],
     ...pack('jesdga/Gemma-4-Basalt', 'aec7c37c4ed2c0066d56d8597aa064f0114c81e6', 'Gemma-4-31B-it-NVFP4-F8.basalt', 26128119876, 'acafc6548e0ce2ca604c5940c961d114fa126100c2a74376312ced42b0040e2c'),
     entry: { ...common, 'max-context': 65536, kv: 'fp8', vision: 'dynamic' } },
 ];

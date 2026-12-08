@@ -6,13 +6,14 @@
  * The config's `lazy` and `idle-unload` decide when the model is in VRAM, so starting the app does not take the graphics card.
  */
 import { execFile, spawn } from 'node:child_process';
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { totalmem } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { endTree, ownGroup } from './process-tree.mjs';
 import { findFreePort } from './ports.mjs';
-import { CATALOG, createDownloads, tooBig } from './basalt-models.mjs';
+import { CATALOG, common, createDownloads, tooBig } from './basalt-models.mjs';
+import { applySettings, fieldsOf } from './basalt-settings.mjs';
 
 export const BASALT_ID = 'basalt';
 const EXE = process.platform === 'win32' ? 'basalt.exe' : 'basalt';
@@ -51,7 +52,6 @@ export const basaltConnection = (found, port) => ({
 
 const RESTART_LIMIT = 3;
 const HEALTHY_MS = 10 * 60_000;   // a server that ran this long was fine: its end starts a new count
-export const CONTEXTS = [16384, 32768, 65536, 131072, 262144, 524288, 1048576];
 class Busy extends Error {}
 
 /** This PC's graphics memory (the first card, which Basalt uses) and memory in GB; 0 when the card cannot be read. */
@@ -78,7 +78,7 @@ export async function createBasalt({ home, env = process.env, log = () => {}, ch
   function failed(why) {
     log(`[basalt] the server ended (${why}); its log is ${logFile}`);
     if (restarts++ < RESTART_LIMIT) { timer = setTimeout(start, restartMs); timer.unref?.(); }
-    else problem = `Basalt stopped (${why}). Its log is ${logFile}. Close and open Cinder to try again.`;
+    else problem = `Basalt stopped (${why}). Its log is ${logFile}. If you just changed a setting, change it back on the Model page. Otherwise close and open Cinder.`;
   }
   /** Each start takes a port that is free now, so another program on 8085 does not keep Basalt down. */
   async function start() {
@@ -118,23 +118,41 @@ export async function createBasalt({ home, env = process.env, log = () => {}, ch
   /** Ends the server and the engine it started. */
   function stop() { stopping = true; clearTimeout(timer); if (child) end(child); }
 
-  const ask = async path => (await fetchImpl(connection.baseUrl.replace(/\/v1$/, path), { signal: AbortSignal.timeout(2000) })).json();
+  const call = (path, body, ms = 2000) => fetchImpl(connection.baseUrl.replace(/\/v1$/, path), { signal: AbortSignal.timeout(ms), ...(body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+  const ask = async path => (await call(path)).json();
   const offered = id => CATALOG.find(m => m.id === id);
-  const sizes = (model, now) => [...new Set([...CONTEXTS.filter(n => n <= (model?.maxContext ?? 262144)), now])].sort((a, b) => a - b);
+  const loads = new Map();   // model -> why its last Load failed ('' while one runs)
   async function state() {
     let answer = null;
-    if (child && !problem) try { answer = await ask('/v1/models'); } catch { /* still starting */ }
-    const states = new Map((answer?.data ?? []).map(m => [m.id, m.status]));
-    const pc = await hardware();
-    const config = readConfig();
+    if (child && !problem) try { answer = await ask('/v1/status'); } catch { /* still starting */ }
+    const states = new Map((answer?.models ?? []).map(m => [m.id, m.status]));
+    const pc = await hardware(), config = readConfig(), machine = answer?.machine;
     const models = connection.models.map((m, i) => {
-      const status = states.get(m.id), value = status?.value ?? 'starting', known = offered(m.id);
-      return { id: m.id, name: m.name, about: known?.about ?? '', installed: true, isDefault: i === 0, size: known?.size ?? null, context: m.contextMax, contexts: sizes(known, m.contextMax), removable: !!ownFile(config, m.id) && connection.models.length > 1,
-        state: problem ? 'problem' : value === 'unloaded' ? 'ready' : value, error: status?.error ?? null };
+      const status = states.get(m.id), known = offered(m.id), entry = entryOf(config, m.id);
+      const value = loads.get(m.id) === '' && status?.value !== 'loaded' ? 'loading' : status?.value ?? 'starting';
+      return { id: m.id, name: m.name, about: known?.about ?? String(entry.model), installed: true, isDefault: i === 0, size: known?.size ?? null, settings: fieldsOf(entry, known).map(({ write, ...f }) => f),
+        recommended: known ? Object.fromEntries(fieldsOf(known.entry, known).map(f => [f.key, f.value])) : null, removable: connection.models.length > 1, deletesFile: !!ownFile(config, m.id),
+        state: problem ? 'problem' : value === 'unloaded' ? 'ready' : value, error: status?.error ?? (loads.get(m.id) || null) };
     });
     const more = CATALOG.filter(m => !connection.models.some(x => x.id === m.id) && !usersOf(config, m).length)
       .map(m => ({ id: m.id, name: m.name, about: m.about, installed: false, size: m.size, blocked: tooBig(m, pc), onDisk: existsSync(join(modelsDir, m.file)) }));
-    return { version: found.version, problem, models: [...models, ...more] };
+    let diskFree = null; try { const d = statfsSync(dirname(found.config)); diskFree = d.bavail * d.bsize; } catch { /* not shown */ }
+    return { version: found.version, problem, models: [...models, ...more], pc: { gpu: machine?.gpu ?? null, ram: machine?.ram ?? null, diskFree, folder: modelsDir } };
+  }
+  /** Loads a model now instead of at the next message. It takes up to a minute, so the page follows it through state(). */
+  async function load(id) {
+    if (!connection.models.some(m => m.id === id)) throw new Error('This model is not in the Basalt config file.');
+    if (saving || !child) throw new Busy('Basalt is starting. Try again in a moment.');
+    if ([...loads.values()].includes('')) throw new Busy('A model is already loading.');
+    loads.set(id, '');
+    call('/v1/load', { model: id }, 300_000).then(async res => { if (res.ok) loads.delete(id); else loads.set(id, (await res.json().catch(() => null))?.error?.message ?? `Basalt answered ${res.status}.`); })
+      .catch(e => loads.set(id, `The model did not load: ${e.message}`));
+  }
+  /** Frees the graphics card; Basalt itself refuses while it writes an answer. An agent that waits for the person loads the model again with its next step. */
+  async function unload(id) {
+    const res = await call('/v1/unload', { model: id }, 30_000);
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message ?? `Basalt answered ${res.status}.`);
+    loads.delete(id);
   }
   const readConfig = () => JSON.parse(readFileSync(found.config, 'utf8'));
   const entryOf = (config, id) => { const e = config.models?.find(m => m.alias === id); if (!e) throw new Error('This model is not in the Basalt config file.'); return e; };
@@ -155,7 +173,7 @@ export async function createBasalt({ home, env = process.env, log = () => {}, ch
           const [now, all] = await Promise.all([ask('/status'), ask('/v1/status')]);
           busy = !!(now.busy || now.queued || all.swap || all.models?.some(m => m.status?.value === 'loading'));
         } catch { throw new Busy('Basalt is not answering yet. Try again in a moment. If this stays, close and open Cinder.'); }
-        if (busy || answering()) throw new Busy('An answer is still being written. Try again when it has finished.');
+        if (busy || answering()) throw new Busy('A chat is still working or waits for your answer. Finish or stop it, then try again.');
       }
       const config = readConfig();
       edit(config);
@@ -181,24 +199,33 @@ export async function createBasalt({ home, env = process.env, log = () => {}, ch
       await then();
     } finally { saving = false; }
   }
-  async function setContext(id, context) {
-    const known = offered(id);
-    if (!CONTEXTS.includes(context) || context > (known?.maxContext ?? 262144)) throw new Error('Choose one of the listed context sizes.');
-    await change(config => { entryOf(config, id)['max-context'] = context; });
+  const setSettings = (id, values) => change(config => { applySettings(entryOf(config, id), offered(id), values); loads.delete(id); });
+  /** Adds a .basalt file the person already has. It stays where it is. */
+  async function addFile(path) {
+    const file = resolve(String(path ?? '').trim().replace(/^"(.*)"$/, '$1'));
+    if (!isAbsolute(String(path ?? '').trim().replace(/^"/, '')) || !/\.basalt$/i.test(file)) throw new Error('Enter the full path of a .basalt file. Other model files do not run in Basalt.');
+    if (!statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error('This file does not exist.');
+    const known = CATALOG.find(m => m.file.toLowerCase() === basename(file).toLowerCase());
+    const id = known?.id ?? basename(file).slice(0, -7).toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '');
+    if (!id) throw new Error('Give the file a name with letters or numbers.');
+    await change(config => {
+      if (config.models.some(m => m.alias === id || samePath(resolve(dirname(found.config), String(m.model)), file))) throw new Error('This model is already in the list.');
+      config.models.push({ model: file, alias: id, ...(known?.entry ?? { ...common, 'max-context': 32768 }) });
+    });
   }
   /** The first model of the config is what a new chat uses. Basalt loads whichever one a chat names, so nothing restarts. */
   const setDefault = id => change(config => { const e = entryOf(config, id); config.models = [e, ...config.models.filter(m => m !== e)]; }, { restart: false });
+  /** Takes a model out of Basalt. Its file is deleted only when Cinder may (ownFile); one the person added stays. */
   async function remove(id) {
-    const file = ownFile(readConfig(), id);
-    if (!file) throw new Error('Cinder did not download this model, or another entry uses its file, so it is not deleted.');
+    const listed = connection.models.some(m => m.id === id), file = ownFile(readConfig(), id);
+    if (!listed && !file) throw new Error('Another entry uses this file, so it is not deleted.');
     if (downloads.list().items.some(i => i.id === id && ['running', 'verifying'].includes(i.state))) throw new Error('This model is being added. Cancel that first.');
-    const listed = connection.models.some(m => m.id === id);
     // The file goes while the config is still locked, so a new download of it cannot start in between.
     await change(config => {
       if (!listed) return;
       if (config.models.length < 2) throw new Error('This is the only model. Download another one first.');
       const e = entryOf(config, id); config.models = config.models.filter(m => m !== e);
-    }, { restart: listed, then: () => rm(file, { force: true, maxRetries: 10, retryDelay: 300 }) });
+    }, { restart: listed, then: () => file ? rm(file, { force: true, maxRetries: 10, retryDelay: 300 }) : undefined });
   }
   /** A finished download joins the config as soon as no answer is being written. */
   async function add(model, signal) {
@@ -222,5 +249,5 @@ export async function createBasalt({ home, env = process.env, log = () => {}, ch
     if (saving) throw new Error('Basalt is being changed. Try again in a moment.');
     return downloads.start(id);
   }
-  return { connection, start, stop, state, setContext, setDefault, remove, download, downloads };
+  return { connection, start, stop, state, load, unload, setSettings, addFile, setDefault, remove, download, downloads };
 }

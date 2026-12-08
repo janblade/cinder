@@ -73,17 +73,17 @@ test('a new context size is written to the config, restarts the server once, and
   const dir = folder(), started = []; let busy = true, told = 0;
   const b = await fake(dir, { started, busy: () => busy, changed: () => told++ });
   await b.start();
-  await assert.rejects(b.setContext('qwen4-35b-a3b', 131072), /still being written/);
-  await assert.rejects(b.setContext('qwen4-35b-a3b', 5), /listed/);
+  await assert.rejects(b.setSettings('qwen4-35b-a3b', { context: '131072' }), /still working/);
   assert.equal(saved(dir)[0]['max-context'], 65536); assert.equal(started.length, 1);
-  busy = false; await b.setContext('qwen4-35b-a3b', 131072); await tick(20);
+  busy = false; await assert.rejects(b.setSettings('qwen4-35b-a3b', { context: '5' }), /listed/);
+  await b.setSettings('qwen4-35b-a3b', { context: '131072' }); await tick(20);
   assert.equal(saved(dir)[0]['max-context'], 131072); assert.equal(saved(dir)[0].vision, 'dynamic');
   assert.equal(started.length, 2); assert.equal(b.connection.models[0].contextMax, 131072); assert.match(b.connection.baseUrl, /:9002\/v1$/); assert.ok(told >= 2);
   b.stop();
 });
 const saved = dir => JSON.parse(readFileSync(join(dir, 'basalt_config.json'), 'utf8')).models;
-const fake = (dir, { started = [], busy = () => false, changed, answering, loading = () => false } = {}) => createBasalt({ home: mkdtempSync(join(tmpdir(), 'home-')), env: { BASALT_DIR: dir }, freePort: async () => 9001 + started.length, restartMs: 1, changed, answering, end: c => setImmediate(() => c.emit('close', 1)),
-  hardware: async () => ({ vramGb: 16, ramGb: 64 }), fetchImpl: async () => ({ json: async () => ({ data: [], busy: busy(), models: [{ status: { value: loading() ? 'loading' : 'unloaded' } }] }) }), spawnProcess: () => { const c = child(); started.push(c); return c; } });
+const fake = (dir, { started = [], busy = () => false, changed, answering, loading = () => false, refuse = false } = {}) => createBasalt({ home: mkdtempSync(join(tmpdir(), 'home-')), env: { BASALT_DIR: dir }, freePort: async () => 9001 + started.length, restartMs: 1, changed, answering, end: c => setImmediate(() => c.emit('close', 1)),
+  hardware: async () => ({ vramGb: 16, ramGb: 64 }), fetchImpl: async (url, o = {}) => ({ ok: !(o.method && refuse), status: 409, json: async () => ({ data: [], busy: busy(), error: { message: 'a request is running' }, models: [{ status: { value: loading() ? 'loading' : 'unloaded' } }] }) }), spawnProcess: () => { const c = child(); started.push(c); return c; } });
 
 test('a model can become the default without a restart, and be deleted with its file; the last one and a foreign file stay', async () => {
   const gemma = CATALOG.find(m => m.id === 'gemma-4-12b');
@@ -92,7 +92,7 @@ test('a model can become the default without a restart, and be deleted with its 
   const b = await fake(dir, { started }); await b.start();
   await b.setDefault(gemma.id);
   assert.deepEqual(saved(dir).map(m => m.alias), [gemma.id, 'mine']); assert.equal(started.length, 1); assert.equal(b.connection.models[0].name, 'Gemma 4 12B');
-  await assert.rejects(b.remove('mine'), /did not download/);
+  assert.equal((await b.state()).models.find(m => m.id === 'mine').deletesFile, false);
   await b.remove(gemma.id);
   assert.deepEqual(saved(dir).map(m => m.alias), ['mine']); assert.equal(existsSync(file), false); assert.equal(started.length, 2);
   const s = await b.state();
@@ -136,12 +136,34 @@ test('no restart while the app is answering or a model loads; a file another ent
   mkdirSync(join(dir, 'models')); for (const m of [gemma, ink]) writeFileSync(join(dir, 'models', m.file), 'x');
   let answering = true, loading = false; const started = [];
   const b = await fake(dir, { started, answering: () => answering, loading: () => loading }); await b.start();
-  await assert.rejects(b.setContext('qwen4-35b-a3b', 131072), /still being written/);
-  answering = false; loading = true; await assert.rejects(b.setContext('qwen4-35b-a3b', 131072), /still being written/);
+  await assert.rejects(b.setSettings('qwen4-35b-a3b', { context: '131072' }), /still working/);
+  answering = false; loading = true; await assert.rejects(b.setSettings('qwen4-35b-a3b', { context: '131072' }), /still working/);
   loading = false;
   const s = await b.state();
   assert.equal(s.models.some(m => m.id === gemma.id), false); assert.equal(s.models.find(m => m.id === ink.id).onDisk, true);
-  await assert.rejects(b.remove(gemma.id), /another entry/); assert.ok(existsSync(join(dir, 'models', gemma.file)));
+  await assert.rejects(b.remove(gemma.id), /Another entry/); assert.ok(existsSync(join(dir, 'models', gemma.file)));
   await b.remove(ink.id); assert.equal(existsSync(join(dir, 'models', ink.file)), false); assert.equal(started.length, 1);
   b.stop();
+});
+test('settings take listed values only, keep the rest of the entry, and a file the person added is never deleted', async () => {
+  const dir = folder(undefined, { models: [{ model: 'models/q', alias: 'qwen4-35b-a3b', 'max-context': 65536, kv: 'k8v4', 'resident-budget-gib': 10, custom: 1 }] }), own = join(dir, 'My Model.basalt'); writeFileSync(own, 'x');
+  const b = await fake(dir); await b.start();
+  const shown = async key => (await b.state()).models[0].settings.find(f => f.key === key);
+  assert.equal((await shown('kv')).value, 'k8v4'); assert.equal((await shown('drafting')).value, 'dflash2');
+  await b.setSettings('qwen4-35b-a3b', { drafting: 'off', ram: '', idle: '1800', temperature: '0', vram: '4096' });
+  assert.deepEqual(saved(dir)[0], { model: 'models/q', alias: 'qwen4-35b-a3b', 'max-context': 65536, kv: 'k8v4', custom: 1, spec: 0, 'idle-unload': 1800, temperature: 0, 'vram-reserve-mib': 4096 });
+  await b.setSettings('qwen4-35b-a3b', { drafting: 'mtp' }); assert.equal(saved(dir)[0].spec, undefined); assert.equal(saved(dir)[0].drafter, 'mtp');
+  await assert.rejects(b.setSettings('qwen4-35b-a3b', { temperature: '9', context: '16384' }), /listed/); await assert.rejects(b.setSettings('qwen4-35b-a3b', { 'shared-expert-arena': 'x' }), /listed/);
+  assert.equal(saved(dir)[0]['max-context'], 65536);
+  await assert.rejects(b.addFile('x.basalt'), /full path/); await assert.rejects(b.addFile(join(dir, 'a.gguf')), /basalt file/); await assert.rejects(b.addFile(join(dir, 'no.basalt')), /does not exist/);
+  await b.addFile(`"${own}"`); assert.equal(saved(dir)[1].alias, 'my-model'); await assert.rejects(b.addFile(own), /already/);
+  await b.remove('my-model'); assert.ok(existsSync(own)); assert.equal(saved(dir).length, 1);
+  b.stop();
+});
+test('load and unload go to Basalt, and its refusal is said', async () => {
+  const b = await fake(folder(), { answering: () => true }); await b.start();
+  await b.unload('qwen4-35b-a3b'); await b.load('qwen4-35b-a3b'); await tick(10); b.stop();   // an agent that waits for the person does not block them
+  const no = await fake(folder(), { refuse: true }); await no.start();
+  await assert.rejects(no.unload('qwen4-35b-a3b'), /request is running/);
+  await no.load('qwen4-35b-a3b'); await tick(10); assert.match((await no.state()).models[0].error, /request is running/); no.stop();
 });
