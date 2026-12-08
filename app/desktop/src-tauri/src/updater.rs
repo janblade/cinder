@@ -241,11 +241,15 @@ fn updater_for(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String>
             let url: tauri::Url = url.parse().map_err(|e| format!("bad update endpoint: {e}"))?;
             app.updater_builder().endpoints(vec![url]).map_err(|e| e.to_string())?.build().map_err(|e| e.to_string())
         }
-        None => app.updater().map_err(|e| e.to_string()),
+        None => Err("This app has no update feed.".into()),
     }
 }
 
 async fn check(app: &AppHandle) -> Result<serde_json::Value, String> {
+    // Strata's feed would replace this app with Strata: only a feed named by STRATA_UPDATE_APP_ENDPOINT is asked.
+    if endpoint_override().is_none() {
+        return Ok(serde_json::json!({ "available": false, "current": app.package_info().version.to_string() }));
+    }
     let updater = updater_for(app)?;
     let mut out = match updater.check().await.map_err(|e| e.to_string())? {
         Some(update) => serde_json::json!({

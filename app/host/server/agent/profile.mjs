@@ -265,6 +265,7 @@ export function connectionReasoningEfforts(conn, model) {
   const format = connectionReasoningFormat(conn);
   if (model.reasoning === false || (model.reasoning !== true && conn.reasoningFormat !== format)) return null;
   if (/^hy4-flash/i.test(String(model?.id ?? '')) && (format === 'strata' || format === 'effort')) return HY4_LOCAL_EFFORTS;
+  if (conn.builtIn && /^qwen4/i.test(String(model?.id ?? ''))) return QWEN4_LOCAL_EFFORTS;
   switch (format) {
     case 'strata': return LOCAL_EFFORTS;
     case 'openrouter': return OPENROUTER_EFFORTS;

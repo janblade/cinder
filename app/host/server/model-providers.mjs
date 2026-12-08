@@ -96,7 +96,8 @@ function providerHistory(history, protocol, vision, currentPictures) {
   }).filter(Boolean);
 }
 
-export function createModelProviders({ directory, changed = () => {}, fetchImpl = fetch, knownThinks = () => null }) {
+/** `builtIn`: connections the app itself owns (the Basalt engine). They are offered like the saved ones, never written to the file, edited or removed. */
+export function createModelProviders({ directory, builtIn = [], changed = () => {}, fetchImpl = fetch, knownThinks = () => null }) {
   mkdirSync(directory, { recursive: true });
   const file = join(directory, 'model-providers.json');
   let connections = [];
@@ -106,7 +107,8 @@ export function createModelProviders({ directory, changed = () => {}, fetchImpl 
     if (!Array.isArray(saved)) fail('The model connections file is invalid.');
     connections = saved; makePrivate(file);
   }
-  function list() { return { catalog: PROVIDER_CATALOG, connections: connections.map(publicConnection) }; }
+  const all = () => [...builtIn, ...connections];
+  function list() { return { catalog: PROVIDER_CATALOG, connections: all().map(publicConnection) }; }
   function persist(next) {
     const temp = `${file}.${randomUUID()}.tmp`;
     writeFileSync(temp, JSON.stringify(next, null, 2), { mode: 0o600 });
@@ -147,7 +149,7 @@ export function createModelProviders({ directory, changed = () => {}, fetchImpl 
   }
   function remove(id) { return persist(connections.filter(c => c.id !== id)); }
   function resolve(selection) {
-    const connection = connections.find(c => c.id === selection?.connectionId);
+    const connection = all().find(c => c.id === selection?.connectionId);
     const model = connection?.models.find(m => m.id === selection?.modelId);
     if (!connection || !model) fail('This API model is no longer available. Choose another model in the chat picker.');
     return { connection, model };
@@ -203,7 +205,7 @@ export function createModelProviders({ directory, changed = () => {}, fetchImpl 
       ? { model: model.id, messages, system: systemPrompt, max_tokens: 8192, stream: true }
       : protocol === 'openai-responses'
         ? { model: model.id, input: messages, instructions: systemPrompt, stream: true, store: false }
-        : { model: model.id, messages: [...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []), ...messages], stream: true, ...(['openai', 'deepseek', 'openrouter', 'google', 'moonshotai'].includes(connection.provider) ? { stream_options: { include_usage: true } } : {}) };
+        : { model: model.id, messages: [...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []), ...messages], stream: true, ...(['openai', 'deepseek', 'openrouter', 'google', 'moonshotai'].includes(connection.provider) || connection.builtIn ? { stream_options: { include_usage: true } } : {}) };
     // Match the native composer's effort names. Unknown support and other protocols keep provider defaults.
     const choice = typeof thinking === 'string' ? thinking.toLowerCase() : '';
     const efforts = connectionReasoningEfforts(connection, { reasoning: model.reasoning ?? knownThinks(connection, model.id) });
@@ -291,6 +293,6 @@ export function createModelProviders({ directory, changed = () => {}, fetchImpl 
     onFrame({ type: 'done', ...result }); return result;
   }
   /** Connections WITH their keys, for the host's own agent bridge only; never serialised to a client. */
-  function withSecrets() { return connections.map(c => ({ ...c, models: c.models.map(m => ({ ...m })) })); }
+  function withSecrets() { return all().map(c => ({ ...c, models: c.models.map(m => ({ ...m })) })); }
   return { list, save, remove, discover, resolve, stream, withSecrets };
 }

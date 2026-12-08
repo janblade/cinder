@@ -12,6 +12,12 @@ export function chosenRemote(providers: ModelProviders | null | undefined, remot
   return connection && model ? { model, connection } : null;
 }
 
+/** The app's own engine (Basalt) as a chat's model: what a chat that picked nothing uses. Null when the engine is not set up. */
+export function builtInChoice(providers: ModelProviders | null | undefined): RemoteModelSelection | null {
+  const connection = providers?.connections.find(c => c.builtIn);
+  return connection?.models.length ? { connectionId: connection.id, modelId: connection.models[0].id } : null;
+}
+
 /** A model to chat with: a picked API model, the older runtime's loaded model, or a ready instance of the native engine. */
 export function hasModelToChat(input: { remote: unknown; localLoaded: unknown; nativeReady: boolean }): boolean {
   return !!input.remote || !!input.localLoaded || input.nativeReady;

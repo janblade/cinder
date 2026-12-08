@@ -74,6 +74,7 @@ import { createVisionProbe, effectiveVision, readsPicturesByDefault } from './vi
 import { RequestQueue } from './request-queue.mjs';
 import { selectSkills, withSkills, historyWithSkills } from './skill-selection.mjs';
 import { createModelProviders } from './model-providers.mjs';
+import { createBasalt } from './basalt.mjs';
 import { createForkTimeskip } from './timeskip-fork.mjs';
 import { prepareOversized } from './oversize.mjs';
 import { createChatFolders, chatRootOf, openFile, resolveChatFile, previewFile, rawFile, fileResponseHeaders, createAttachments, withAttachments } from './chat-files.mjs';
@@ -150,7 +151,10 @@ const trackChatSave = fn => {
   return p;
 };
 const helperRecords = createHelperRecords(chatStore.root);
-const modelProviders = createModelProviders({ directory: store.DATA_DIR, knownThinks: (connection, modelId) => visionProbe.knownThinks(connection, modelId), changed: value => hub.send('providers', withPictureAnswers(value)) });
+/* The engine this app runs: it starts with the host, its model loads at the first message, and it ends with the host. */
+const basalt = await createBasalt({ home: store.HOME, log: line => console.log(line) });
+if (basalt.connection && !store.get().setup.complete) store.update({ setup: { ...store.get().setup, complete: true } });   // the first-run wizard installs Strata's engine
+const modelProviders = createModelProviders({ directory: store.DATA_DIR, builtIn: basalt.connection ? [basalt.connection] : [], knownThinks: (connection, modelId) => visionProbe.knownThinks(connection, modelId), changed: value => hub.send('providers', withPictureAnswers(value)) });
 const imageModels = createImageModels({ dataDir: store.DATA_DIR, modelsDir: () => store.MODELS_DIR, real: models.REAL, changed: value => hub.send('image-models', value) });
 /* The installed app ships Strata Control (python + strata_control) next to the host; a source checkout has none and keeps its older paths. */
 const CONTROL = findControl();
@@ -3092,6 +3096,7 @@ server.on('error', error => {
 server.listen(PORT, HOST, () => {
   if (process.send) process.send({ type: 'strata-ready', port: PORT });
   // Engines a lost owner left behind (an earlier crash, an older version): ended after a PID + start time + command-line check.
+  basalt.start();
   if (control && process.env.STRATA_PACKAGED === '1') control.cleanup().catch(() => {});
   // A9: the first read of this PC (the graphics cards, the engine, the models: a few seconds) starts now, while the window is still opening,
   // instead of when the first page asks. The first-run "Your model" step then often finds the list ready. It reads only; nothing is downloaded.
@@ -3105,6 +3110,7 @@ const shutdown = async () => {
   if(stopping)return;stopping=true;
   clearInterval(housekeepingTimer);
   clearInterval(taskTimer);tasks.close();
+  basalt.stop();
   const timeout=setTimeout(()=>process.exit(0),control?45000:10000);timeout.unref();   // stopping an engine through Control: drained (15 s), then ended; the shell's deadline is longer
   server.close();
   // #6661: drain any in-flight or queued chat saves to disk before tearing down sockets and exiting.

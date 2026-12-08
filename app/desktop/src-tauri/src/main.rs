@@ -311,7 +311,7 @@ fn pick_port() -> Result<u16, String> {
 /// theme, text size, language and the chat list belongs to that origin, so a port that changed on every launch lost all
 /// of it. The preferred port is fixed; only when something else holds it does the app fall back to a free one (and that
 /// launch starts with empty storage, as before).
-const PREFERRED_PORT: u16 = 47831;
+const PREFERRED_PORT: u16 = 47931; // not Strata's 47831: both apps can be open
 
 /// Set when the port the person (or the app) wanted was busy: "busy:<wanted>:<used>" (or "reserved:<wanted>:<used>" when nothing listens on it:
 /// the system keeps it back, #7244). The host gets it as STRATA_PORT_NOTICE and tells the
@@ -975,7 +975,35 @@ fn write_self_test_report(path: &str, steps: Vec<(String, bool, String)>, error:
     }
 }
 
+/// Cinder lives in `<Basalt folder>/app` and keeps everything it writes in `<Basalt folder>/app-data`, so it never touches an
+/// installed Strata's chats, settings or components. A variable the person set themselves wins.
+#[cfg(windows)]
+fn own_folders() {
+    let Some(root) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.to_path_buf())) else { return };
+    if !root.join("basalt_config.json").exists() {
+        return;
+    }
+    let data = root.join("app-data");
+    for (name, path) in [
+        ("BASALT_DIR", root.clone()),
+        ("STRATA_DESKTOP_DATA_DIR", data.clone()),
+        ("STRATA_HOME", data.join("host")),
+        ("STRATA_COMPONENTS_DIR", data.join("components")),
+        ("STRATA_SETTINGS_FILE", data.join("app-settings.json")),
+        ("STRATA_MODELS_DIR", data.join("models")),
+        ("STRATA_WORKSPACE", data.join("workspace")),
+        ("STRATA_TUNE_DIR", data.join("tuning")),
+        ("STRATA_TIMESKIP_DIR", data.join("time-skip")),
+    ] {
+        if std::env::var_os(name).is_none() {
+            std::env::set_var(name, path);
+        }
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    own_folders();
     // ------------------------------------------------------------------ self-test
     //
     // `Strata.app/Contents/MacOS/strata-desktop --self-test[=path]` starts the App Host from the
@@ -1111,7 +1139,7 @@ fn devtools_wanted(value: Option<&str>) -> bool {
 fn open_window(app: &tauri::App, port: u16, shell_token: &str) -> Result<(), Box<dyn std::error::Error>> {
     let origin = format!("http://127.0.0.1:{port}");
     let url = origin.parse().expect("a valid loopback URL");
-    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url)).title("Strata").inner_size(1440.0, 920.0).min_inner_size(900.0, 600.0)
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url)).title("Cinder").inner_size(1440.0, 920.0).min_inner_size(900.0, 600.0)
         .devtools(devtools_wanted(std::env::var("STRATA_DEVTOOLS").ok().as_deref()));
     // Dropping pictures on the chat (QA report 1, item 4). Windows: the shell's own file-drop handler is off, because with it on the system hands
     // the dropped file to the shell and the page never sees it; with it off the page gets ordinary drag and drop events (app/host DropZone), as

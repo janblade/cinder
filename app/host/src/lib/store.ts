@@ -74,6 +74,7 @@ import type {
 } from './types';
 import { navigate, type Route } from './router';
 import { estimate, execution, contextTokens } from './experience';
+import { builtInChoice } from './composer-model';
 
 export interface Toast {
   id: string;
@@ -453,6 +454,10 @@ function set(patch: Partial<AppState> | ((s: AppState) => Partial<AppState>)) {
   if (state.activeSession !== before) {
     const chosen = state.sessions.find(s => s.id === state.activeSession)?.preferences?.remoteModel ?? null;
     state = { ...state, remoteModel: 'remoteModel' in next ? state.remoteModel : chosen, streaming: !!state.activeSession && liveTurns.has(state.activeSession) };
+  }
+  if (!state.remoteModel) {
+    const own = builtInChoice(state.providers);
+    if (own) state = { ...state, remoteModel: own };
   }
   for (const l of listeners) l();
 }
