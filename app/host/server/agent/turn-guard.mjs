@@ -41,6 +41,19 @@ const NOTES = {
 };
 export const GUARD_NOTES = Object.freeze({ ...NOTES });
 
+/**
+ * The three stops where saying "continue" reliably gets the run going again: the app says it for the person, within the turn's recovery budget
+ * (agent-bridge.mjs). The text is what the model reads (English, model-facing, not in the catalogs); the status line is (catalog key, guic family).
+ */
+export const CONTINUE_TEXTS = Object.freeze({
+  'repeated-thinking': 'Your reasoning started repeating itself. Do not restate it; take the next concrete step now.',
+  'repeated-work': 'That step keeps giving the same result. Do not repeat it; try a different next step or give your answer.',
+  'no-progress': 'Several steps went by without a new result. Pick a different next step or give your answer with what you have.',
+});
+export const CONTINUE_STATUS = 'Getting the assistant back on track…';
+/** The follow-up for a guard stop that may be continued, or null for every other reason. */
+export function continueText(reason) { return CONTINUE_TEXTS[reason] ?? null; }
+
 /** A `delta` frame the page shows as ordinary assistant text and translates (`key` is the English sentence). */
 export function guardNote(reason) {
   const text = NOTES[reason];

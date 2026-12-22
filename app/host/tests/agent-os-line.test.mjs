@@ -11,7 +11,8 @@ const promptOf = platform => standardPreset({ platform }).plugins.find(p => p.id
 test('the Windows prompt names PowerShell and the commands that do not exist', () => {
   const text = promptOf('win32');
   assert.match(text, /runs Windows and the shell tool is PowerShell/);
-  assert.match(text, /uname, wc and grep do not exist/);
+  assert.match(text, /in the shell, uname, wc and grep do not exist/);
+  assert.match(text, /use the grep tool \(not the shell\)/, 'the search tool is still named as the way to search');
   assert.ok(text.length < 1900, `${text.length} chars`);
   assert.ok(text.startsWith(AGENT_PROMPT.split('\n\n')[0]), 'the first line stays first');
 });

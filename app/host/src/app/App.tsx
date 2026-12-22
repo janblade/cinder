@@ -27,6 +27,7 @@ import { lazyScreen, useLoadedModule } from '../lib/lazy-screen';
 const loadSetup = () => import('../screens/Setup');
 const loadSettings = () => import('../screens/Settings');
 const BasaltScreen = lazyScreen(() => import('../screens/Basalt'), (m) => m.BasaltScreen);
+const BasaltConsoleScreen = lazyScreen(() => import('../screens/BasaltConsole'), (m) => m.BasaltConsoleScreen);
 const ServingScreen = lazyScreen(() => import('../screens/Serving'), (m) => m.ServingScreen);
 const MonitorScreen = lazyScreen(() => import('../screens/Monitor'), (m) => m.MonitorScreen);
 const TasksScreen = lazyScreen(() => import('../screens/Tasks'), (m) => m.TasksScreen);
@@ -51,6 +52,11 @@ function AppShell() {
         document.title = windowTitle;
         void api.post('/api/shell/title', { title: windowTitle }).catch(() => undefined);
     }, [windowTitle]);
+    // The desktop window's title bar and border follow the look (Windows 11): Starfield colours, or the system's own frame.
+    const frameLook = useStore((s) => s.theme) === 'starfield' ? 'starfield' : 'default';
+    useEffect(() => {
+        void api.post('/api/shell/frame', { look: frameLook }).catch(() => undefined);
+    }, [frameLook]);
     const autoUpdateCheck = useStore((s) => s.autoUpdateCheck);
     const lastAutoUpdateCheckAt = useStore((s) => s.lastAutoUpdateCheckAt);
     const connection = useStore((s) => s.connection);
@@ -228,6 +234,8 @@ function RouteView({ route }: {
             return <ServingScreen />;
         case 'monitor':
             return <MonitorScreen />;
+        case 'console':
+            return <BasaltConsoleScreen />;
         case 'tasks':
             return <TasksScreen />;
         case 'skills':

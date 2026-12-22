@@ -47,5 +47,11 @@
  "ui46": "Diese Frage überspringen und den Assistenten fortfahren lassen",
  "ui47": "Wird übersprungen…",
  "ui48": "Wird gesendet…",
- "ui49": "Beantworten Sie die Frage oben, um fortzufahren…"
+ "ui49": "Beantworten Sie die Frage oben, um fortzufahren…",
+ "ui50": "Frage wartet auf Ihre Antwort",
+ "ui51": "Frage aufklappen",
+ "ui52": "Frage minimieren",
+ "ui53": "Engine-Konsole",
+ "ui54": "Chat kleiner halten als",
+ "ui55": "Egal wie groß das Fenster ist: Der Chat bleibt unter dieser Größe, sein älterer Teil wird zusammengefasst. Ein lokales Modell liest einen langen Chat langsam und verliert darin den Überblick; ein kleinerer Chat bleibt schnell und klar."
 }

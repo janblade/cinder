@@ -1,0 +1,11 @@
+Cinder for Android - third party notices
+
+abcjs 6.4.4 - MIT licence, Copyright (c) 2009-2024 Paul Rosen and Gregory Dyke (https://abcjs.net). Full text: abcjs-LICENSE.txt.
+
+Instrument sounds (acoustic grand piano, nylon guitar, flute, violin): pre-rendered from the FluidR3_GM soundfont
+(Frank Wen), released under the Creative Commons Attribution 3.0 licence
+(https://creativecommons.org/licenses/by/3.0/us/), via https://github.com/paulrosen/midi-js-soundfonts (MIDI.js format).
+
+AndroidSVG (com.caverock:androidsvg-aar) - Apache License 2.0.
+AndroidX Media3 - Apache License 2.0. OkHttp - Apache License 2.0. ZXing - Apache License 2.0.
+Jetpack Compose / AndroidX - Apache License 2.0.

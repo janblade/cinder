@@ -9,10 +9,10 @@ import { Select } from './ui';
  * two, so the line under the controls says it for the model that is loaded now.
  */
 interface CompactionView {
-  choice: { thresholdRatio: number | null; headroomFraction: number | null };
-  effective: { thresholdRatio: number; headroomFraction: number };
-  defaults: { thresholdRatio: number; headroomFraction: number };
-  source: { thresholdRatio: string; headroomFraction: string };
+  choice: { thresholdRatio: number | null; headroomFraction: number | null; maxTokens?: number | null };
+  effective: { thresholdRatio: number; headroomFraction: number; maxTokens?: number };
+  defaults: { thresholdRatio: number; headroomFraction: number; maxTokens?: number };
+  source: { thresholdRatio: string; headroomFraction: string; maxTokens?: string };
   model: { name: string; context: number; thresholdTokens: number; percent: number } | null;
 }
 
@@ -21,6 +21,13 @@ const AT = [60, 70, 75, 80, 85, 90, 95] as const;
 /** How much of the room the conversation has is kept free before summarising: less room means it starts later. */
 const RESERVE = [{ value: '0.25', label: 'Much more' }, { value: '0.125', label: 'Strata’s usual' }, { value: '0.06', label: 'Less' }, { value: '0.02', label: 'Almost none' }] as const;
 const grouped = (n: number) => n.toLocaleString('en-US');
+/**
+ * The working ceiling (Cinder): however large the window, the live chat stays under this many tokens and its older part becomes a
+ * summary. A long chat read in full is slow on a local model and the model follows it less well; under the ceiling it stays quick
+ * and sharp. Off lets the percentage above decide alone.
+ */
+const CEILING = [65536, 98304, 131072, 196608, 262144, 393216] as const;
+const tokensLabel = (n: number) => `${Math.round(n / 1024)}K`;
 
 export function CompactionSetting() {
   const [view, setView] = useState<CompactionView | null>(null);
@@ -38,6 +45,9 @@ export function CompactionSetting() {
   };
   const atValue = view.choice.thresholdRatio === null ? 'auto' : String(Math.round(view.choice.thresholdRatio * 100));
   const reserveValue = view.choice.headroomFraction === null ? 'auto' : String(view.choice.headroomFraction);
+  const ceilingChoice = view.choice.maxTokens ?? null;
+  const ceilingValue = ceilingChoice === null ? 'auto' : String(ceilingChoice);
+  const ceilingDefault = view.defaults.maxTokens ?? 131072;
   /** A saved number that is not one of the offered ones (an environment value, an older choice) still has to show. */
   const options = (offered: { value: string; label: string }[], current: number | null, label: (n: number) => string) =>
     current !== null && !offered.some(o => o.value === String(current)) ? [...offered, { value: String(current), label: label(current) }] : offered;
@@ -49,6 +59,15 @@ export function CompactionSetting() {
         options={[{ value: 'auto', label: `${tr("Automatic")} (${Math.round(view.defaults.thresholdRatio * 100)}%)` }, ...atOptions]}
         onChange={value => void save({ thresholdRatio: value === 'auto' ? null : Number(value) / 100 })}/>
     </span>
+    <span className="row">
+      <span className="xs">{tr("Keep a chat under")}</span>
+      <Select translateLabels={false} ariaLabel={tr("Keep a chat under")} value={ceilingValue}
+        options={[{ value: 'auto', label: `${tr("Automatic")} (${tokensLabel(ceilingDefault)})` },
+          ...options(CEILING.map(n => ({ value: String(n), label: tokensLabel(n) })), ceilingChoice === 0 ? null : ceilingChoice, tokensLabel),
+          { value: '0', label: tr("No limit") }]}
+        onChange={value => void save({ maxTokens: value === 'auto' ? null : Number(value) })}/>
+    </span>
+    <span className="xs muted">{tr("However big the window, the chat stays under this size and its older part becomes a summary. A local model reads a long chat slowly and loses track in it; a smaller chat stays quick and sharp.")}</span>
     <details className="xs" open={advanced} onToggle={e => setAdvanced(e.currentTarget.open)}>
       <summary>{tr("Advanced: room kept free")}</summary>
       <span className="row" style={{ marginTop: 6 }}>

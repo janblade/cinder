@@ -96,6 +96,14 @@ export function createShellNotifier({ env = process.env, fetcher = fetch } = {})
       try { reply = await response.json(); } catch { /* no body */ }
       return { updated: response.ok && reply?.updated === true };
     },
+    // The window frame follows the page's look: only the names 'starfield' and 'default' pass, never colours.
+    async setFrame(look) {
+      if (look !== 'starfield' && look !== 'default') return { updated: false };
+      const response = await fetcher(`${base}/shell/frame?look=${look}`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000) });
+      let reply = null;
+      try { reply = await response.json(); } catch { /* no body */ }
+      return { updated: response.ok && reply?.updated === true };
+    },
     async setAutoStart(enabled) {
       const flag = enabled === true ? '1' : '0';
       const response = await fetcher(`${base}/shell/autostart?enabled=${flag}`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000) });

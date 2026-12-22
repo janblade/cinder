@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { TurnGuard, GUARD_LIMITS, GUARD_NOTES, guardNote } from '../server/agent/turn-guard.mjs';
+import { TurnGuard, GUARD_LIMITS, GUARD_NOTES, guardNote, CONTINUE_TEXTS, CONTINUE_STATUS, continueText } from '../server/agent/turn-guard.mjs';
 import { ProgressGuard } from '../server/agent/progress-guard.mjs';
+import { lowerThinking } from '../server/agent/profile.mjs';
 import { startScriptedWorker } from './helpers/scripted-worker.mjs';
-import { createAgentBridge } from '../server/agent/agent-bridge.mjs';
+import { createAgentBridge, MAX_RECOVERY_PROMPTS, MAX_THINKING_CONTINUES } from '../server/agent/agent-bridge.mjs';
 import { resolveHarness } from '../server/agent/harness-runtime.mjs';
 
 const HARNESS = process.env.STRATA_HARNESS_DIR;
@@ -82,7 +83,7 @@ test('every message is a plain sentence with a next step, carries its interface 
 // ------------------------------------------------------------------------------------------------ with the real Harness
 
 async function rig(t, options = {}) {
-  const worker = await startScriptedWorker({ chunkDelayMs: 5 });
+  const worker = await startScriptedWorker({ chunkDelayMs: options.chunkDelayMs ?? 5 });
   const dir = mkdtempSync(join(tmpdir(), 'strata-guard-'));
   const ws = join(dir, 'ws'); mkdirSync(ws, { recursive: true });
   const logs = [];
@@ -106,6 +107,34 @@ test('progress follows changed results and recognizes reordered arguments and re
   assert.equal(step(31, '{"path":"x","offset":0}', 'same'), null);
   for (let i = 32; i < 34; i++) assert.equal(step(i, '{"offset":0,"path":"x"}', 'same'), null);
   assert.equal(step(34, { path: 'x', offset: 0 }, 'same'), 'repeated-work');
+});
+
+test('#9401: a status check repeated between distinct work is not a loop; a cycle with nothing new still is', () => {
+  const guard = new ProgressGuard();
+  let id = 0;
+  const step = (name, args, result) => {
+    id += 1;
+    guard.observe({ type: 'tool/call', data: { callId: id, name, arguments: args } });
+    guard.observe({ type: 'tool/result', data: { message: { toolCallId: id, content: [{ type: 'text', text: result }], isError: false } } });
+    return guard.observe({ type: 'step/end' });
+  };
+  // the Unity-MCP run of the report: the same refresh answer at steps far apart, with distinct reads and edits between them
+  for (let i = 0; i < 8; i++) {
+    assert.equal(step('refresh_unity', { compile: 'request', wait_for_ready: true }, '{"success":true,"message":"Refresh requested."}'), null, 'refresh ' + i);
+    assert.equal(step('read', { path: 'Assets/Script' + i + '.cs' }, 'class S' + i + ' {}'), null);
+  }
+  // A, B, A, B with no new result in between: stopped on the fourth repeat since the last new result
+  const loop = new ProgressGuard();
+  const cycle = (key) => {
+    id += 1;
+    loop.observe({ type: 'tool/call', data: { callId: id, name: 'read', arguments: { path: key } } });
+    loop.observe({ type: 'tool/result', data: { message: { toolCallId: id, content: [{ type: 'text', text: 'same ' + key }], isError: false } } });
+    return loop.observe({ type: 'step/end' });
+  };
+  const seen = [];
+  for (let i = 0; i < 12 && !seen.includes('repeated-work'); i++) seen.push(cycle(i % 2 ? 'b' : 'a'));
+  assert.equal(seen.at(-1), 'repeated-work');
+  assert.ok(seen.length <= 8, 'a two-call loop is still stopped quickly: ' + seen.length);
 });
 
 test('changing errors do not let a run retry indefinitely', () => {
@@ -258,4 +287,150 @@ test('large reported usage preserves a completed reply and does not start post-t
   assert.equal(out2.filter(f => f.type === 'delta' && f.key).at(-1)?.key, GUARD_NOTES.empty);
   assert.equal(r.worker.requests.length, 2, 'only the two requested replies use the model');
   assert.ok(r.logs.every(line => !line.includes('compact after a stopped turn')));
+});
+
+// ------------------------------------------------------------------------------------------------ the app says "continue" itself
+
+test('only reasoning that repeats, the same result again and again and steps with nothing new are continued by the app', () => {
+  assert.deepEqual(Object.keys(CONTINUE_TEXTS).sort(), ['no-progress', 'repeated-thinking', 'repeated-work']);
+  assert.equal(continueText('repeated-thinking'), 'Your reasoning started repeating itself. Do not restate it; take the next concrete step now.');
+  assert.equal(continueText('repeated-work'), 'That step keeps giving the same result. Do not repeat it; try a different next step or give your answer.');
+  assert.equal(continueText('no-progress'), 'Several steps went by without a new result. Pick a different next step or give your answer with what you have.');
+  for (const reason of ['searches', 'searches-failed', 'rewrites', 'empty', 'work-only', 'goal-failures', 'recovery-limit']) assert.equal(continueText(reason), null, reason);
+});
+
+test('the status line of the automatic continue is in the catalog in all ten languages', () => {
+  const langs = ['en', 'zh', 'ja', 'de', 'es', 'ru', 'pt', 'ko', 'fr', 'he'];
+  const cat = Object.fromEntries(langs.map(l => [l, JSON.parse(readFileSync(new URL(`../src/locales/guic-${l}.json`, import.meta.url), 'utf8'))]));
+  const id = Object.entries(cat.en).find(([, v]) => v === CONTINUE_STATUS)?.[0];
+  assert.ok(id, 'has a key');
+  for (const l of langs.slice(1)) assert.ok(cat[l][id]?.trim() && cat[l][id] !== CONTINUE_STATUS, l);
+});
+
+test('a restart after a continue counts from nothing: the repeat count and the reasoning window start over', () => {
+  const guard = new ProgressGuard();
+  const frame = (text, attemptId) => ({ type: 'chunk', attemptId, chunk: { type: 'reasoning-delta', text } });
+  const repeated = 'I will look again at the same option and retrace the same checks before deciding what to do. ';
+  assert.equal(guard.observeStream(frame(repeated.repeat(24), 1)), 'repeated-thinking');
+  guard.restart();
+  assert.equal(guard.observeStream(frame(repeated.repeat(4), 1)), null, 'the old window is gone, even for the same attempt');
+  const step = (id, result) => {
+    guard.observe({ type: 'tool/call', data: { callId: id, name: 'read', arguments: { path: 'x' } } });
+    guard.observe({ type: 'tool/result', data: { message: { toolCallId: id, content: [{ type: 'text', text: result }] } } });
+    return guard.observe({ type: 'step/end' });
+  };
+  step(1, 'same'); step(2, 'same'); step(3, 'same');
+  guard.restart();
+  assert.equal(step(4, 'same'), null, 'the earlier results no longer count');
+});
+
+const goes = r => r.logs.filter(l => /turn guard [a-z-]+; continuing \(\d of [24]\)/.test(l));
+const asked = (r, text) => r.worker.requests.filter(q => q.directive === 'repeatthinking' && q.toolNames.length && q.raw.includes(text));
+
+test('repeated reasoning in a chat turn is continued by the app, four times at most, then the turn ends with today\'s note', { skip }, async t => {
+  const r = await rig(t);
+  const out = [];
+  await r.bridge.runTurn({ ...r.base('go1', f => out.push(f)), mode: 'bypass', message: 'SCRIPT:repeatthinking' });
+  assert.equal(MAX_RECOVERY_PROMPTS, 2);
+  assert.equal(MAX_THINKING_CONTINUES, 4);
+  assert.equal(goes(r).length, 4, 'continued once per thinking continue');
+  for (let n = 1; n <= 4; n++) assert.ok(r.logs.some(l => new RegExp(`go1: turn guard repeated-thinking; continuing \\(${n} of 4\\)`).test(l)), String(n));
+  assert.ok(asked(r, CONTINUE_TEXTS['repeated-thinking']).length >= 1, 'the model read the follow-up');
+  assert.ok(out.some(f => f.type === 'status' && f.text === CONTINUE_STATUS), 'the status line said so');
+  assert.equal(out.filter(f => f.type === 'done').length, 1, 'one turn, shown in one chat turn');
+  assert.equal(out.at(-1).noteReason, 'repeated-thinking', 'the third trip ends as before');
+  assert.equal(out.filter(f => f.type === 'delta' && f.key === GUARD_NOTES['repeated-thinking']).length, 1);
+});
+
+test('reasoning still streaming while the cancel lands is the same stop: one budget unit per continue, one note at the end', { skip }, async t => {
+  const r = await rig(t, { chunkDelayMs: 1 });
+  const out = [];
+  await r.bridge.runTurn({ ...r.base('go1b', f => out.push(f)), mode: 'bypass', message: 'SCRIPT:repeatthinking' });
+  assert.equal(goes(r).length, 4);
+  assert.equal(r.logs.filter(l => /go1b: turn guard: /.test(l)).length, 1, 'only the last trip, with the budget spent, is a hard stop');
+  assert.equal(out.filter(f => f.type === 'delta' && f.key === GUARD_NOTES['repeated-thinking']).length, 1);
+});
+
+test('repeated reasoning has its own budget: a length cut-off first still leaves four continues, then the note', { skip }, async t => {
+  const r = await rig(t);
+  const out = [];
+  await r.bridge.runTurn({ ...r.base('go2', f => out.push(f)), mode: 'bypass', message: `SCRIPT:badseq length,think,think,think,think,think,think ${join(r.ws, 'x.txt')}` });
+  assert.equal(out.filter(f => f.type === 'delta' && f.noteReason === 'cut').length, 1, 'the cut-off used a recovery prompt');
+  assert.equal(goes(r).length, 4);
+  assert.equal(out.at(-1).noteReason, 'repeated-thinking');
+});
+
+test('repeated work still shares the two recovery prompts', { skip }, async t => {
+  const r = await rig(t);
+  const out = [];
+  await r.bridge.runTurn({ ...r.base('go2c', f => out.push(f)), mode: 'bypass', message: 'SCRIPT:repeatread' });
+  assert.equal(goes(r).length, 2);
+  assert.ok(r.logs.some(l => /go2c: turn guard repeated-work; continuing \(2 of 2\)/.test(l)));
+  assert.equal(out.at(-1).noteReason, 'repeated-work');
+});
+
+test('thinking steps down one level per continue from the second on (never Off) and is back at the person\'s level for the next message', () => {
+  assert.deepEqual([0, 1, 2, 3, 9].map(n => lowerThinking('max', n, 'qwen4')), ['max', 'high', 'low', 'low', 'low']);
+  assert.equal(lowerThinking('medium', 1, 'qwen4'), 'low', 'Medium is High on Qwen4');
+  assert.deepEqual([1, 2, 3, 4].map(n => lowerThinking('max', n, 'generic')), ['high', 'medium', 'low', 'low']);
+  assert.equal(lowerThinking('high', 1, 'hy4'), 'high');
+  assert.equal(lowerThinking('high', 2, 'none'), 'high');
+  assert.equal(lowerThinking('off', 2, 'generic'), 'off');
+});
+
+test('the second continue and later think less; the next message selects the person\'s own level again', { skip }, async t => {
+  const r = await rig(t);
+  const out = [];
+  await r.bridge.runTurn({ ...r.base('go2d', f => out.push(f)), mode: 'bypass', thinking: 'high', message: 'SCRIPT:repeatthinking' });
+  const lowered = r.logs.filter(l => /go2d: thinking lowered to/.test(l));
+  assert.deepEqual(lowered.map(l => /lowered to (\w+)/.exec(l)[1]), ['medium', 'low', 'low'].slice(0, lowered.length), 'continues 2, 3 and 4 step down; the first keeps the level');
+  const wire = directive => r.worker.requests.filter(q => q.directive === directive && q.toolNames.length).map(q => JSON.parse(q.raw).chat_template_kwargs?.reasoning_effort);
+  assert.deepEqual(wire('repeatthinking'), ['high', 'high', 'medium', 'low', 'low'], 'what reached the model: the first continue is unchanged, then lower');
+  const second = [];
+  await r.bridge.runTurn({ ...r.base('go2d', f => second.push(f)), mode: 'bypass', thinking: 'high', message: 'SCRIPT:echo hello' });
+  assert.ok(second.find(f => f.type === 'done'));
+  assert.deepEqual(wire('echo'), ['high'], 'back at the person\'s own level');
+});
+
+test('Stop between the guard cancel and the queued follow-up ends the turn for good: no note, no follow-up', { skip }, async t => {
+  const r = await rig(t);
+  const out = [];
+  await r.bridge.runTurn({ ...r.base('go2b', f => {
+    out.push(f);
+    if (f.type === 'status' && f.text === CONTINUE_STATUS) setImmediate(() => { void r.bridge.stop('go2b'); });
+  }), mode: 'bypass', message: 'SCRIPT:repeatthinking' });
+  const done = out.find(f => f.type === 'done');
+  assert.ok(done?.cancelled);
+  assert.equal(done.noteReason, undefined);
+  assert.equal(out.filter(f => f.type === 'delta' && f.key).length, 0, 'no note');
+  assert.equal(r.worker.requests.filter(q => q.raw.includes(CONTINUE_TEXTS['repeated-thinking'])).length, 0, 'the follow-up never reached the model');
+});
+
+test('Stop by the person ends the turn for good: no continue', { skip }, async t => {
+  const r = await rig(t);
+  const out = [];
+  const running = r.bridge.runTurn({ ...r.base('go3', f => out.push(f)), mode: 'bypass', message: 'SCRIPT:slow 4000' });
+  for (let i = 0; i < 100 && !out.some(f => f.type === 'delta'); i++) await new Promise(res => setTimeout(res, 20));
+  void r.bridge.stop('go3');
+  await running;
+  assert.equal(goes(r).length, 0);
+  assert.ok(out.find(f => f.type === 'done')?.cancelled);
+});
+
+test('a plan-mode turn and a search stop are not continued by the app', { skip }, async t => {
+  const r = await rig(t);
+  const plan = [];
+  await r.bridge.runTurn({ ...r.base('go4', f => plan.push(f)), mode: 'plan', message: 'SCRIPT:repeatthinking' });
+  assert.equal(plan.at(-1).noteReason, 'repeated-thinking');
+  const searches = [];
+  await r.bridge.runTurn({ ...r.base('go5', f => searches.push(f)), message: 'SCRIPT:searchloop' });
+  assert.equal(searches.filter(f => f.type === 'delta' && f.key).at(-1)?.key, GUARD_NOTES['searches-failed']);
+  assert.equal(goes(r).length, 0);
+});
+
+test('a goal run is not continued by the app', { skip }, async t => {
+  const r = await rig(t);
+  const out = [];
+  await r.bridge.runTurn({ ...r.base('go6', f => out.push(f)), goal: { action: 'create', objective: 'repeat yourself', maxRounds: 1 }, message: 'SCRIPT:repeatthinking' });
+  assert.equal(goes(r).length, 0);
 });

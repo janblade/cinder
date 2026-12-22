@@ -185,7 +185,7 @@ export const DEFAULT_THRESHOLD_RATIO = 0.8;
  * It sets the whole choice: a name left null means "not chosen", so the environment and then the default still apply for
  * it, and an operator's `STRATA_COMPACTION_*` keep working until the person touches the control.
  */
-let chosen = { thresholdRatio: null, headroomFraction: null };
+let chosen = { thresholdRatio: null, headroomFraction: null, maxTokens: null };
 /**
  * A saved or sent value as a number, or null. Only a real number counts: `Number(null)` is 0, and 0 is a legal
  * headroom, so an unset setting would otherwise quietly become "keep no room at all".
@@ -199,6 +199,7 @@ export function setCompactionChoice(next = {}) {
   chosen = {
     thresholdRatio: compactionNumber(next?.thresholdRatio, 0.1, 0.99),
     headroomFraction: compactionNumber(next?.headroomFraction, 0, 0.5),
+    maxTokens: workingCeilingNumber(next?.maxTokens),
   };
   return { ...chosen };
 }
@@ -219,13 +220,58 @@ export function headroomFraction(env = process.env) {
 }
 
 /**
+ * The working ceiling (Cinder): the most a chat holds before its older part is summarised, in tokens, whatever the window.
+ *
+ * Why. The pressure fraction alone grows with the window: on a 512K window 0.8 waits until about 410K tokens. A local model reads
+ * that slowly (Basalt, Qwen4 35B, 2026-12-12: 18.1K t/s at 133K, 14.2K at 533K, 5.9K at 772K: every rewritten history is read again
+ * from the start), and it follows a long chat less well the deeper it goes (instructions and facts in the middle get lost). Keeping the
+ * live chat under a fixed ceiling keeps both: answers stay quick and the model works on a short, recent chat plus a summary of the rest.
+ * The window stays as large as it is, so one big paste or tool result still fits. 0 turns the ceiling off (the fraction decides again).
+ */
+export const DEFAULT_MAX_WORKING_TOKENS = 131072;
+/** The smallest ceiling accepted: below this a chat with ~10.5K tokens of system prompt and tools would summarise every few steps. */
+export const MIN_WORKING_TOKENS = 32768;
+/** The share of the ceiling kept word for word after a summary (the Harness keeps 0.16 of the room by default, 20 percent of its 0.8). */
+export const WORKING_RETAIN_SHARE = 0.2;
+/** A saved or sent ceiling: 0 (off) or a whole number of tokens from MIN_WORKING_TOKENS to 4M; anything else is "not chosen" (null). */
+export function workingCeilingNumber(value) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null;
+  const n = typeof value === 'number' ? value : Number(String(value));
+  if (!Number.isInteger(n)) return null;
+  return n === 0 || (n >= MIN_WORKING_TOKENS && n <= 4194304) ? n : null;
+}
+/** The ceiling that answers now: the person's choice, then `STRATA_COMPACTION_MAX_TOKENS`, then the default. 0 means off. */
+export function maxWorkingTokens(env = process.env) {
+  if (chosen.maxTokens !== null) return chosen.maxTokens;
+  const fromEnv = workingCeilingNumber(env?.STRATA_COMPACTION_MAX_TOKENS);
+  return fromEnv ?? DEFAULT_MAX_WORKING_TOKENS;
+}
+
+/**
+ * One model's compaction policy for the Harness (compaction-basic `modelPolicies`). Under the working ceiling the pressure fraction
+ * becomes ceiling / window, and the part kept word for word after a summary shrinks with it (`retainTokens`): the Harness's default
+ * keeps 16 percent of the whole room, which on 512K alone would be ~77K tokens kept after every summary.
+ */
+export function compactionPolicy(context, outputBudget, env = process.env) {
+  const w = Number.isFinite(context) && context > 0 ? context : 32768;
+  const policy = { headroomTokens: compactionHeadroom(w, outputBudget, env), thresholdRatio: thresholdRatio(env) };
+  const ceiling = maxWorkingTokens(env);
+  if (ceiling > 0 && Math.floor(w * policy.thresholdRatio) > ceiling) {
+    // Rounded down so the Harness's own floor(window * ratio) never lands above the ceiling.
+    policy.thresholdRatio = Math.max(0.0001, Math.floor((ceiling / w) * 10000) / 10000);
+    policy.retainTokens = Math.floor(ceiling * WORKING_RETAIN_SHARE);
+  }
+  return policy;
+}
+
+/**
  * Where compaction starts on one window, in real tokens: the smaller of the pressure fraction and the room the window has
  * after the reply and the headroom. The same arithmetic the Harness applies (compaction-basic resolveCompactSpec), so the
  * app's pre-send check and the Harness's own step-boundary check agree.
  */
 export function compactionThreshold(context, outputBudget, env = process.env) {
   const w = Number.isFinite(context) && context > 0 ? context : 32768;
-  return Math.floor(Math.min(w * thresholdRatio(env), w - outputBudget - compactionHeadroom(w, outputBudget, env)));
+  return Math.floor(Math.min(w * compactionPolicy(w, outputBudget, env).thresholdRatio, w - outputBudget - compactionHeadroom(w, outputBudget, env)));
 }
 
 /**
@@ -240,6 +286,9 @@ export const INKLING_LOCAL_EFFORTS = Object.freeze({ off: null, low: 'low', medi
 /** Ling-3.2-Air has no thinking levels: Off sends none, every other word of the menu thinks ("high" is the one word that goes through). Thinking is off in a chat that never chose (the model's own default of this app). */
 export const LING32_LOCAL_EFFORTS = Object.freeze({ off: null, low: 'high', medium: 'high', high: 'high', max: 'high' });
 /** Qwen4-35B-A3B has four levels (Off, Low, High, X-High: the menu's Max is X-High, the Harness calls it max): the wire words are off, low, high and xhigh, never collapsed. Medium (an older chat's word) goes to high. */
+/** NemoChonk-Nano-95B-A7B has three levels, low / high (its default) / max; Off sends none (the model-settings block is left out), Medium goes to high. */
+export const NEMOCHONK_LOCAL_EFFORTS = Object.freeze({ off: null, low: 'low', medium: 'high', high: 'high', max: 'max' });
+export const isQwen4ModelId = id => /^qwen4-35b-a3b/i.test(String(id ?? ''));
 export const QWEN4_LOCAL_EFFORTS = Object.freeze({ off: null, low: 'low', medium: 'high', high: 'high', max: 'xhigh' });
 /** The menu's words to the Harness's level names. */
 export const EFFORT_LEVEL = Object.freeze({ off: 'off', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', max: 'max' });
@@ -268,12 +317,24 @@ export function connectionReasoningEfforts(conn, model) {
   if (conn.builtIn && /^inkling/i.test(String(model?.id ?? ''))) return INKLING_LOCAL_EFFORTS;
   if (conn.builtIn && /^qwen4/i.test(String(model?.id ?? ''))) return QWEN4_LOCAL_EFFORTS;
   switch (format) {
-    case 'strata': return LOCAL_EFFORTS;
+    case 'strata': return isQwen4ModelId(model.id) ? QWEN4_LOCAL_EFFORTS : LOCAL_EFFORTS;
     case 'openrouter': return OPENROUTER_EFFORTS;
     case 'deepseek': return DEEPSEEK_EFFORTS;
     case 'effort': return EFFORT_API_LEVELS;
     default: return null;
   }
+}
+/**
+ * The menu word one or more steps below `level` for a local model, for a run the app sends on after its reasoning repeated. Never Off (some thinking stays).
+ * Only the levels a model really tells apart are steps (Qwen4: max, high, low; Hy4: max, high; Medium is another word for High there). A level a route
+ * has no ladder for (an API model, Ling) stays as it is. Returns the same level when there is nothing lower.
+ */
+const LADDERS = Object.freeze({ qwen4: ['max', 'high', 'low'], hy4: ['max', 'high'], generic: ['max', 'high', 'medium', 'low'] });
+export function lowerThinking(level, steps, family) {
+  const ladder = LADDERS[family];
+  const at = ladder ? ladder.indexOf(level === 'medium' && family === 'qwen4' ? 'high' : level) : -1;
+  if (at < 0) return level;
+  return ladder[Math.min(ladder.length - 1, at + Math.max(0, steps))];
 }
 export const effortOf = value => {
   const key = String(value ?? '').toLowerCase();
@@ -348,7 +409,7 @@ export function buildProfile({ local = [], connections = [], gate = true, tools 
   /** Where pressure compaction starts for each route and model, in tokens (read by plugins/strata-compaction.mjs, which leaves a range alone when a summary could not bring the conversation under it). */
   const compactionLimits = {};
   const addCompaction = (provider, model, window, out) => {
-    compaction.push({ provider, model, headroomTokens: compactionHeadroom(window, out), thresholdRatio: thresholdRatio() });
+    compaction.push({ provider, model, ...compactionPolicy(window, out) });
     (compactionLimits[provider] ??= {})[model] = compactionThreshold(window, out);
   };
   /** Routes the person's Response settings can reach: a copy of the provider whose address is this host's forwarding endpoint (see llm-shape.mjs). */
@@ -376,7 +437,8 @@ export function buildProfile({ local = [], connections = [], gate = true, tools 
     const isInklingModel = inst.arch === 'inkling2_loop' || /^inkling-2-mini/i.test(String(inst.modelId ?? ''));
     const isHy4Model = inst.arch === 'hy4flash' || /^hy4-flash/i.test(String(inst.modelId ?? ''));
     const isLingModel = inst.arch === 'ling32' || /^ling-3\.2-air/i.test(String(inst.modelId ?? ''));
-    const isQwen4Model = inst.arch === 'qwen4exp_q4_lite' || /^qwen4-35b-a3b/i.test(String(inst.modelId ?? ''));
+    const isQwen4Model = inst.arch === 'qwen4exp_q4_lite' || isQwen4ModelId(inst.modelId);
+    const isNemoModel = inst.arch === 'nemochonk' || /^nemochonk/i.test(String(inst.modelId ?? ''));
     providers[route] = {
       displayName: inst.label ? `Strata (local) ${inst.label}` : 'Strata (local)',
       api: 'openai-completions',
@@ -394,7 +456,7 @@ export function buildProfile({ local = [], connections = [], gate = true, tools 
         id: inst.modelId, name: inst.label || inst.modelId, contextWindow: context, maxTokens: localOutputBudget(context),
         input: inst.vision ? ['text', 'image'] : ['text'],
         reasoning: true,
-        reasoningEfforts: isHy4Model ? HY4_LOCAL_EFFORTS : isInklingModel ? INKLING_LOCAL_EFFORTS : isLingModel ? LING32_LOCAL_EFFORTS : isQwen4Model ? QWEN4_LOCAL_EFFORTS : LOCAL_EFFORTS,
+        reasoningEfforts: isNemoModel ? NEMOCHONK_LOCAL_EFFORTS : isHy4Model ? HY4_LOCAL_EFFORTS : isInklingModel ? INKLING_LOCAL_EFFORTS : isLingModel ? LING32_LOCAL_EFFORTS : isQwen4Model ? QWEN4_LOCAL_EFFORTS : LOCAL_EFFORTS,
       }],
     };
     addCompaction(route, inst.modelId, context, localOutputBudget(context));

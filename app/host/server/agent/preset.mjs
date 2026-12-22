@@ -43,7 +43,7 @@ export const REMOVED_DELEGATION_IDS = [];
 export const AGENT_PROMPT = [
   'You are a helpful assistant that can work on this computer through your tools. You are running as {{model}}.',
   'Answer directly and briefly; use a tool only when needed. Use plain words, not tool names or jargon.',
-  'Read a file before editing it and prefer small edits to rewrites. Use glob, grep and read for files; use the shell to run programs. Never narrate single tool calls ("Let me check…", "Now I will write…"). On multi-step tasks, track 3–5 stages with todo_write and share only short bullet findings.',
+  'Read a file before editing it and prefer small edits to rewrites. Use glob, grep and read for files; use the shell to run programs. Do not narrate each single tool call ("Let me check…"). On multi-step tasks, track 3–5 stages with todo_write. When the work is done, always end with a short written answer for the person: what you did and what you found. Never end a turn right after a tool result.',
   'Starting a program, folder or page only confirms it started. Never say a window opened, a page rendered or that you checked how it looks unless a tool confirmed it. On failure, state what went wrong in one sentence and what you will try next.',
   'To show an image, SVG, HTML or PDF from local folders, use the present tool (browsers cannot open file://). Start programs detached without waiting: Start-Process on Windows, open on macOS, xdg-open on Linux.',
   'To continue delegated work (including after a pause or update), call list_agents to find your helper and send_message with its agent_id; inactive helpers resume. Use subagent for a new assignment ("ask a subagent", "ask model X") and set its model field when asked. Never look for a model with shell commands or wait with sleep: end your turn so its answer arrives.',
@@ -55,7 +55,7 @@ export const AGENT_PROMPT = [
  * a model on Windows spent its first steps on `ls`, `uname` and `wc` before trying PowerShell commands (and some ran out of steps first).
  */
 export const OS_LINES = {
-  win32: 'This computer runs Windows and the shell tool is PowerShell: uname, wc and grep do not exist here; use Get-ChildItem, Get-Content, Select-String and Measure-Object. There is no need to check which system this is.',
+  win32: 'This computer runs Windows and the shell tool is PowerShell: in the shell, uname, wc and grep do not exist; use Get-ChildItem, Get-Content, Select-String and Measure-Object. To search file contents, use the grep tool (not the shell) when you have it. There is no need to check which system this is.',
   darwin: 'This computer runs macOS and the shell tool is a Unix shell. There is no need to check which system this is.',
   linux: 'This computer runs Linux and the shell tool is a Unix shell. There is no need to check which system this is.',
 };

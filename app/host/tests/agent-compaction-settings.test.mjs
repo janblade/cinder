@@ -38,15 +38,17 @@ test('the choice made in the app wins over the environment, and null puts the en
 
 test('the threshold the control shows is the one the Harness will use', () => {
   try {
-    setCompactionChoice({ thresholdRatio: 0.95, headroomFraction: 0.05 });
+    setCompactionChoice({ thresholdRatio: 0.95, headroomFraction: 0.05, maxTokens: 0 });
     const w = 524288, out = localOutputBudget(w);
     const tokens = compactionThreshold(w, out, {});
     assert.equal(tokens, Math.floor(w - out - Math.floor((w - out) * 0.05)));
     assert.ok(tokens > Math.floor(w * 0.8), 'later than the default on a 512K window');
     assert.ok(tokens + out <= w, 'a prompt at the threshold plus a full reply still fits');
   } finally {
-    setCompactionChoice({});
+    setCompactionChoice({ maxTokens: 0 });
     assert.equal(compactionThreshold(524288, localOutputBudget(524288), {}), Math.floor(524288 * DEFAULT_THRESHOLD_RATIO));
+    setCompactionChoice({});
+    assert.equal(compactionThreshold(524288, localOutputBudget(524288), {}), 131072, 'automatic: the working ceiling decides on a 512K window');
     assert.equal(headroomFraction({}), DEFAULT_HEADROOM_FRACTION);
   }
 });
@@ -67,12 +69,15 @@ test('an unset setting is not a number: null, "" and false never become a legal 
 
 test('the choice reaches the assistant’s profile, where the Harness reads it', () => {
   try {
-    setCompactionChoice({ thresholdRatio: 0.93, headroomFraction: 0.05 });
+    setCompactionChoice({ thresholdRatio: 0.93, headroomFraction: 0.05, maxTokens: 0 });
     const profile = buildProfile({ local: [{ id: 'a', modelId: 'm', baseUrl: 'http://x', context: 524288 }], connections: [] });
     assert.match(profile.patch, /"provider": "strata-local",\s*"model": "m",\s*"headroomTokens": \d+,\s*"thresholdRatio": 0\.93/);
-    setCompactionChoice({});
+    setCompactionChoice({ maxTokens: 0 });
     const automatic = buildProfile({ local: [{ id: 'a', modelId: 'm', baseUrl: 'http://x', context: 524288 }], connections: [] });
     assert.match(automatic.patch, /"thresholdRatio": 0\.8/, 'and Automatic writes Strata’s own number back');
+    setCompactionChoice({ maxTokens: 196608 });
+    const ceiling = buildProfile({ local: [{ id: 'a', modelId: 'm', baseUrl: 'http://x', context: 524288 }], connections: [] });
+    assert.match(ceiling.patch, /"thresholdRatio": 0\.375,\s*"retainTokens": 39321/, 'a chosen ceiling reaches the Harness as a ratio and a kept tail');
   } finally {
     setCompactionChoice({});
   }
@@ -83,7 +88,7 @@ async function startHost(t, home) {
   const ws = join(home, 'workspace'); mkdirSync(ws, { recursive: true });
   const env = { ...process.env, STRATA_HOME: home, STRATA_PORT: String(port), STRATA_WORKSPACE: ws, STRATA_REAL_ENGINE: '0', STRATA_COMPONENTS_DIR: join(home, 'components') };
   env.STRATA_MODELS_DIR = join(home, 'models');
-  delete env.STRATA_HARNESS_DIR; delete env.STRATA_COMPACTION_THRESHOLD_RATIO; delete env.STRATA_COMPACTION_HEADROOM_FRACTION;
+  delete env.STRATA_HARNESS_DIR; delete env.STRATA_COMPACTION_THRESHOLD_RATIO; delete env.STRATA_COMPACTION_HEADROOM_FRACTION; delete env.STRATA_COMPACTION_MAX_TOKENS;
   const child = spawn(process.execPath, [HOST], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let log = '';
   child.stdout.on('data', d => { log += d; }); child.stderr.on('data', d => { log += d; });

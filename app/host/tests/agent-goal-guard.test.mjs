@@ -54,7 +54,10 @@ test('the sentence is the approved one, with its interface key', () => {
 test('the bridge gives a goal turn the goal guard; a trip stops the turn, and stop() pauses the goal', () => {
   const src = readFileSync(new URL('../server/agent/agent-bridge.mjs', import.meta.url), 'utf8');
   assert.match(src, /guard = goal \? new GoalGuard\(\) : new TurnGuard\(\{ plan: !!planTask \}\)/);
-  assert.match(src, /function trip\(reason\) \{[\s\S]{0,400}void stop\(chatId\)/);
+  const trip = src.slice(src.indexOf('function trip(reason)'), src.indexOf('function handle('));
+  const condition = /const again = continueText\(reason\);[\s\S]*?\n\s*if \(([^{]*)\) \{/.exec(trip)?.[1] ?? '';
+  assert.match(condition, /!turn\.goalRun && !goal\b/, 'a goal run is never continued by the app');
+  assert.match(trip.trimEnd(), /turn\.guard = reason;\s*log\([^\n]*\);\s*void stop\(chatId\)\.catch\(\(\) => \{\}\);\s*\}$/, 'the guard stop is the fallback at the end');
   const stop = src.slice(src.indexOf('async function stop(chatId'), src.indexOf('function turnOf(chatId'));
   assert.match(stop, /await beforeAbort\(\(\) => pauseGoal\(runtime, turn\.sessionId, chatId, pauseSignal\), pauseSignal\)/);
 });

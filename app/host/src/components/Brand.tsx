@@ -11,7 +11,7 @@ export function Brand({ variant, height, decorative = false, className = '', }: 
 }) {
     const preference = useStore(s => s.theme);
     const systemDark = useMedia('(prefers-color-scheme: dark)');
-    const theme = preference === 'system' ? (systemDark ? 'dark' : 'light') : preference;
+    const theme = preference === 'starfield' ? 'dark' : preference === 'system' ? (systemDark ? 'dark' : 'light') : preference;
     const src = `/brand/cinder-${variant}-${theme}.svg`;
     const [failed, setFailed] = useState(false);
     useEffect(() => setFailed(false), [src]);

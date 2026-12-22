@@ -85,6 +85,7 @@ function fingerprint(call, message, fileChanges) {
 export class ProgressGuard {
   calls = new Map();
   recent = new Map();
+  sinceNew = new Map();
   withoutProgress = 0;
   progressed = false;
   waited = false;
@@ -96,7 +97,16 @@ export class ProgressGuard {
 
   newInstruction() {
     this.recent.clear();
+    this.sinceNew.clear();
     this.progress();
+  }
+
+  /** The guard stopped the run and the app sent it on again: count from nothing, including the reasoning window. */
+  restart() {
+    this.newInstruction();
+    this.attempt = null;
+    this.thinking = '';
+    this.sinceThinkingCheck = 0;
   }
 
   observeStream(frame) {
@@ -132,15 +142,22 @@ export class ProgressGuard {
         this.calls.delete(message.toolCallId);
         if (WAIT_TOOLS.has(call.name)) { this.waited = true; break; }
         const key = fingerprint(call, message, this.fileChanges);
-        const prior = this.recent.get(key) ?? 0;
+        const seen = this.recent.has(key);
         this.recent.delete(key);
-        this.recent.set(key, prior + 1);
+        this.recent.set(key, true);
         if (this.recent.size > RECENT_RESULTS) this.recent.delete(this.recent.keys().next().value);
-        if (prior + 1 >= REPEATED_RESULT_LIMIT) this.repeated = true;
-        else if (prior === 0 && !message.isError) {
+        if (!seen && !message.isError) {
+          /* #9401: a new successful result is progress, and repeats count again from here. A status check that returns the same answer
+             between distinct work (a Unity refresh at steps 15, 34, 37, 48 of 48) is not a loop; A, B, A, B with nothing new still is. */
+          this.sinceNew.clear();
+          this.sinceNew.set(key, 1);
           if (call.name === 'edit' || call.name === 'write') this.fileChanges++;
           this.progress();
+          break;
         }
+        const count = (this.sinceNew.get(key) ?? 0) + 1;
+        this.sinceNew.set(key, count);
+        if (count >= REPEATED_RESULT_LIMIT) this.repeated = true;
         break;
       }
       case 'step/end': {

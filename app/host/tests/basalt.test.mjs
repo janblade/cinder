@@ -167,3 +167,12 @@ test('load and unload go to Basalt, and its refusal is said', async () => {
   await assert.rejects(no.unload('qwen4-35b-a3b'), /request is running/);
   await no.load('qwen4-35b-a3b'); await tick(10); assert.match((await no.state()).models[0].error, /request is running/); no.stop();
 });
+
+test('the state names the engine console only while the server answers, at the port it runs on', async () => {
+  const dir = folder();
+  const b = await fake(dir);
+  assert.equal((await b.state()).console, null);
+  await b.start();
+  assert.equal((await b.state()).console, 'http://127.0.0.1:9001/');
+  b.stop();
+});

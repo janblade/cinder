@@ -33,6 +33,9 @@ void translationsReady().then(() => {
 import './styles/annotation-fixes.css';
 import './styles/files.css';
 
+// The Starfield look (only with data-skin="starfield"); its :root[data-skin] rules outrank liquid.css without loading after it.
+import './styles/starfield.css';
+
 // Loaded last: the shared depth, material and interaction treatment. See the
 // header of the file for the order of the layers and why it sits here.
 import './styles/liquid.css';

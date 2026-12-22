@@ -21,9 +21,9 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { saveCheckpoint, workspaceState } from './update-checkpoint.mjs';
 import { GatewayClient } from './gateway-client.mjs';
-import { HarnessProcess, resolveHarness, redact, stopStaleAgent } from './harness-runtime.mjs';
+import { HarnessProcess, resolveHarness, redact, stopStaleAgent, settleStaleAgent } from './harness-runtime.mjs';
 import { StatusReporter } from './status.mjs';
-import { buildProfile, routeFor, MODE_PRESETS, modeOf, effortOf, localOutputBudget, compactionThreshold } from './profile.mjs';
+import { buildProfile, routeFor, MODE_PRESETS, modeOf, effortOf, lowerThinking, localOutputBudget, compactionThreshold } from './profile.mjs';
 import { TurnProjector, parseArguments as parseArgs, baselineItems } from './events.mjs';
 import { ChildProjector } from './children.mjs';
 import { nearestBudget } from './llm-shape.mjs';
@@ -31,7 +31,7 @@ import { DeliverableTracker, ActivityGroups, FolderClaims } from './deliverables
 import { SkillsUsed, skillInfoFrom } from './skills-used.mjs';
 import { turnEngineSpeed } from './engine-speed.mjs';
 import { engineKeepsTurnAlive } from './engine-progress.mjs';
-import { TurnGuard, GoalGuard, guardNote, GUARD_NOTES } from './turn-guard.mjs';
+import { TurnGuard, GoalGuard, guardNote, GUARD_NOTES, CONTINUE_STATUS, continueText } from './turn-guard.mjs';
 import { ProgressGuard } from './progress-guard.mjs';
 import { requirementOf, StepEvidence } from './plan-brief.mjs';
 import { cutNotice, cutNudge } from './reply-cut.mjs';
@@ -50,6 +50,8 @@ export function agentProvider(route, { budget = 0, sampling = null, forwardAlway
 
 /** How often one turn asks the agent to carry on after a reply the length limit cut (each time in smaller pieces). */
 export const MAX_RECOVERY_PROMPTS = 2;
+/** How often one message's run is sent on by the app after its reasoning repeated (its own count, apart from MAX_RECOVERY_PROMPTS). */
+export const MAX_THINKING_CONTINUES = 4;
 /** Replies the agent started by itself (a background command finished) that ended while no page was attached, kept per chat until a page takes them (#6070 review). */
 export const WOKEN_KEPT = 8;
 import { buildAnswer, parseQuestions } from './user-questions.mjs';
@@ -597,6 +599,7 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
     // (a marker from before it is not about the reply that just ended), and the corrections asked for in a row.
     const fix = { texts: new Set(), since: Date.now(), count: 0, waiting: false, ended: null };
     let recoveryPrompts = 0;
+    let thinkingContinues = 0;
     // The frame that closed the turn, kept with the turn's text for a page that comes back after it ended (attach).
     let terminal = null;
     // The turn guard (turn-guard.mjs): counts failing searches, searches, plan rewrites and a nearly full context. Set up once the route is known.
@@ -655,7 +658,8 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
     const isInklingRoute = route.kind === 'local' && (/^inkling-2-mini/i.test(String(route.modelId ?? '')) || route.arch === 'inkling2_loop');
     const isLingRoute = route.kind === 'local' && (/^ling-3\.2-air/i.test(String(route.modelId ?? '')) || route.arch === 'ling32');   // Ling-3.2-Air thinks only when asked: its default level is Off
     const isQwen4Route = route.kind === 'local' && (/^qwen4-35b-a3b/i.test(String(route.modelId ?? '')) || route.arch === 'qwen4exp_q4_lite');   // Qwen4-35B-A3B: four levels (profile.mjs QWEN4_LOCAL_EFFORTS), High is its own default
-    const rawLevel = effortOf(thinking ?? (isQwen4Route ? 'High' : isHy4Route ? 'High' : isInklingRoute ? 'Low' : isLingRoute ? 'Off' : 'Medium'));   // Inkling's default level is Low (0.2.21)
+    const isNemoRoute = route.kind === 'local' && (/^nemochonk/i.test(String(route.modelId ?? '')) || route.arch === 'nemochonk');   // NemoChonk-Nano-95B-A7B: three levels (profile.mjs NEMOCHONK_LOCAL_EFFORTS), High is its own default
+    const rawLevel = effortOf(thinking ?? (isNemoRoute || isQwen4Route ? 'High' : isHy4Route ? 'High' : isInklingRoute ? 'Low' : isLingRoute ? 'Off' : 'Medium'));   // Inkling's default level is Low (0.2.21)
     const level = (isHy4Route && (rawLevel === 'low' || rawLevel === 'medium' || rawLevel === 'minimal') ? 'high' : rawLevel);
     // Response settings the Harness cannot send itself (the thinking budget, the Expert sampling) go through this host's forwarding
     // endpoint, on a copy of the route; with every setting at its default the route is used directly, as before.
@@ -694,7 +698,7 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
       }
       if (fit?.action === 'summarize') {
         reporter.set({ phase: 'compacting', code: 'compacting', text: FIT_TEXT.summarizing, key: FIT_TEXT.summarizing, values: [] });
-        const done = await beforeAbort(() => compactChat(runtime, sessionId), setupSignal);
+        const done = await beforeAbort(() => compactChat(runtime, sessionId, setupSignal), setupSignal);
         reporter.clear();
         if (done.ok) emit(summarizedNote(done.before, done.after, fit.window));
       }
@@ -810,6 +814,7 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
       for (const [k, v] of pending) if (v.sessionId === sessionId) pending.delete(k);
       clearTimeout(turn.settleTimer);
       clearTimeout(turn.stopDeadline);
+      clearTimeout(turn.continueDeadline);
       clearInterval(turn.watchdog);
       turn.follow?.close();
       for (const child of turn.children.values()) {
@@ -916,8 +921,39 @@ ${note.text}`, key: note.key, values: note.values, noteReason: 'cut' });
     /** The guard says stop: end the turn the way Stop does, but as a normal end with a plain message (finishTurn). */
     function trip(reason) {
       if (!reason || turn.guard || turn.finished || turn.stopping) return;
+      // The run is being cancelled to continue it (or the follow-up has not started a turn yet): the reasoning or steps still arriving
+      // are the same stop, not a new one.
+      if (continueText(reason) && (turn.autoContinue || turn.guardWaiting)) return;
+      // Reasoning that repeats, the same result again and again, steps with nothing new: the person's "continue" gets the run going again, so
+      // the app says it, within the shared recovery budget. The run is cancelled here and the follow-up goes out when that cancel has settled (armSettle).
+      const again = continueText(reason);
+      const own = reason === 'repeated-thinking';   // repeated reasoning has its own, larger budget; the rest share the recovery prompts
+      if (again && !turn.goalRun && !goal && !planTask && !researchTopic && turn.mode !== 'plan' && !turn.autoContinue
+        && (own ? thinkingContinues < MAX_THINKING_CONTINUES : recoveryPrompts < MAX_RECOVERY_PROMPTS)
+        && turn.prompted && ![...turn.children.values()].some(child => !child.done)) {
+        const n = own ? ++thinkingContinues : ++recoveryPrompts;
+        turn.autoContinue = { reason, text: again, n };
+        log(`agent · ${chatId}: turn guard ${reason}; continuing (${n} of ${own ? MAX_THINKING_CONTINUES : MAX_RECOVERY_PROMPTS})`);
+        reporter.set({ phase: 'waiting', code: 'continuing-after-guard', text: CONTINUE_STATUS, key: CONTINUE_STATUS, values: [], urgent: true });
+        progress.restart();
+        // The cancel must end the run soon; if it does not, end the turn the way a guard stop does.
+        const mine = turn.autoContinue;
+        turn.continueDeadline = after(20_000, () => {
+          if (turn.autoContinue !== mine || turn.finished) return;
+          log(`agent · ${chatId}: the run did not end after the guard cancel (${reason}); stopping`);
+          turn.autoContinue = null; turn.guard = reason; void stop(chatId).catch(() => {});
+        });
+        void boundedRpc(runtime, 'session/cancel', { request: { sessionId } })
+          .then(() => { if (!turn.finished && !turn.parentOpen) armSettle(); })
+          .catch(e => {
+            if (turn.autoContinue !== mine || turn.finished) { log(`agent · ${chatId}: guard cancel reported ${e?.message ?? 'an error'} after the run had ended`); return; }
+            clearTimeout(turn.continueDeadline);
+            turn.autoContinue = null; if (own) thinkingContinues -= 1; else recoveryPrompts -= 1; turn.guard = reason; void stop(chatId).catch(() => {});
+          });
+        return;
+      }
       turn.guard = reason;
-      log(`agent · turn guard: ${reason} (searches ${guard?.searches ?? 0}, failed in a row ${guard?.failedInARow ?? 0}, plan rewrites ${guard?.rewrites ?? 0})`);
+      log(`agent · ${chatId}: turn guard: ${reason} (searches ${guard?.searches ?? 0}, failed in a row ${guard?.failedInARow ?? 0}, plan rewrites ${guard?.rewrites ?? 0})`);
       void stop(chatId).catch(() => {});
     }
 
@@ -1087,6 +1123,7 @@ ${note.text}`, key: note.key, values: note.values, noteReason: 'cut' });
           turn.parentOpen = true;
           if (turn.research) turn.research.waitingStart = false;
           turn.cutWaiting = false;
+          turn.guardWaiting = false;
           fix.waiting = false;
           clearTimeout(turn.settleTimer);
           // After Stop, a helper's report would start a new turn that nobody asked for.
@@ -1299,6 +1336,33 @@ ${note.text}`, key: note.key, values: note.values, noteReason: 'cut' });
           // TOOLCALL-B: the reply that ended the turn carried a tool call that could not run (an undeclared name, or markup cut off). The model
           // can retry within the turn's shared recovery budget. The bridge never runs a guessed tool call.
           if (fix.waiting) { turn.settleTimer = after(300, armSettle); return; }
+          // The guard stopped the run and the app is sending "continue" for the person (trip): the cancel has ended the run, so the follow-up goes out now.
+          if (turn.guardWaiting) { turn.settleTimer = after(300, armSettle); return; }
+          if (turn.autoContinue) {
+            const { text, reason: goReason, n: goN } = turn.autoContinue;
+            turn.autoContinue = null;
+            clearTimeout(turn.continueDeadline);
+            for (const f of projector.clearCut()) emit(f);
+            progress.restart();
+            turn.guardWaiting = true;   // before any await: another armSettle must not end the turn while the level is being changed
+            // The same thinking depth often loops again: from the second continue on, think one step less each time (never Off). This chat's route is
+            // put back to the person's own level before their next message (c.route = null makes the next start select it again).
+            if (goReason === 'repeated-thinking' && goN >= 2 && route.kind === 'local' && level && level !== 'off') {
+              const lower = lowerThinking(level, goN - 1, isQwen4Route ? 'qwen4' : isHy4Route ? 'hy4' : isLingRoute ? 'none' : 'generic');
+              if (lower !== level) {
+                try {
+                  await boundedRpc(runtime, 'session/selectModel', { request: { sessionId, provider, model: route.modelId, reasoningEffort: lower } });
+                  c.route = null;
+                  log(`agent · ${chatId}: thinking lowered to ${lower} (was ${level})`);
+                } catch (e) { log(`agent · ${chatId}: thinking could not be lowered to ${lower}: ${e?.message ?? 'error'}`); }
+              }
+            }
+            fix.texts.add(text); fix.since = Date.now();
+            try { await runtime.gw.rpc('session/prompt', { request: { requestId: `guardgo-${randomUUID()}`, sessionId, mode: 'queue', content: [{ type: 'text', text }] } }); }
+            catch (e) { log(`agent · ${chatId}: the follow-up after the guard stop (${goReason}) was not accepted: ${e?.message ?? 'error'}`); turn.guardWaiting = false; turn.guard = goReason; finishTurn(null); return; }
+            turn.settleTimer = after(500, armSettle);
+            return;
+          }
           if (!turn.goalRun && !turn.stopping && projector.ended?.kind === 'completed') {
             const others = [...chats.values()].map(x => x.turn).filter(t => t && t !== turn && !t.finished && t.fix).map(t => ({ texts: t.fix.texts, since: t.fix.since }));
             const got = toolMarkers.take({ texts: fix.texts, since: fix.since }, others);
@@ -2004,10 +2068,10 @@ ${note.text}
    * Summarise the older part of a chat with the Harness's /compact and say what happened. Never throws.
    * ok:true carries the figures before and after; ok:false says why (nothing to summarise, busy, failed).
    */
-  async function compactChat(runtime, sessionId) {
+  async function compactChat(runtime, sessionId, signal) {
     const before = await contextOf(runtime, sessionId);
     let result;
-    try { result = (await runtime.gw.rpc('commands/execute', { agentId: sessionId, line: '/compact', submittedAttachments: [] }))?.result; }
+    try { result = (await runtime.gw.rpc('commands/execute', { agentId: sessionId, line: '/compact', submittedAttachments: [] }, { signal }))?.result; }
     catch (e) { return { ok: false, reason: /not.found|no such/i.test(String(e.message)) ? 'nothing' : 'failed', before, text: String(e.message ?? e) }; }
     const text = String(result?.text ?? '');
     log('agent · compact: ' + (result?.kind ?? 'none') + ' ' + text.slice(0, 140));
@@ -2045,7 +2109,7 @@ ${note.text}
     c.wake?.close(); c.wake = null;
     let done;
     c.holding = true;   // a restart of the Harness waits until the summary is done (busyChats)
-    try { done = await compactChat(runtime, known); }
+    try { done = await compactChat(runtime, known, signal); }
     finally { c.holding = false; notifyIdle(); if (watched && !c.turn && !c.starting && rt === runtime && !c.wake) armWake(c, runtime, known); }
     if (done.ok) {
       const note = summarizedNote(done.before, done.after, 0);
@@ -2264,7 +2328,10 @@ ${note.text}
       }
       const harness = rt?.hp;
       await close();
-      if (harness?.running || existsSync(join(root, 'harness.pid'))) throw new Error('The Harness process has no confirmed exit.');
+      // A record left by an app that was killed has no running Harness of this host behind it: it is cleared as the next start would clear it, and only a Harness of ours that is really still there refuses the update.
+      const stale = harness?.running ? { live: true } : await settleStaleAgent(join(root, 'harness.pid'));
+      if (stale.live || existsSync(join(root, 'harness.pid'))) throw new Error('The Harness process has no confirmed exit.');
+      if (stale.pid) log(`agent · stopped a leftover Harness process (pid ${stale.pid}) before the update`);
       const checkpoint = await saveCheckpoint(checkpointDir, 'ready', { at: new Date().toISOString(), chats: snapshot(), workspaces: await gitState(), receipts });
       return { checkpoint, receipts };
     } catch (error) {

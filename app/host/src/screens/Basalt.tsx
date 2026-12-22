@@ -18,7 +18,7 @@ interface Model {
     onDisk?: boolean;
 }
 interface Pc { gpu: { name: string; used_mib: number | null; total_mib: number | null } | null; ram: { used_gib: number; total_gib: number } | null; diskFree: number | null; folder: string }
-interface BasaltState { problem: string | null; version: string | null; models: Model[]; pc?: Pc }
+interface BasaltState { problem: string | null; version: string | null; console?: string | null; models: Model[]; pc?: Pc }
 const WORDS: Record<string, string> = { starting: 'Starting…', ready: 'Not loaded. Loads with your next message.', loading: 'Loading…', loaded: 'Loaded on the graphics card', failed: 'Could not load', problem: 'Not running' };
 const GROUPS = { main: 'Model', memory: 'Memory', advanced: 'Advanced' } as const;
 const row = { display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' as const }, buttons = { display: 'flex', gap: 8, flexWrap: 'wrap' as const }, card = { padding: 20, display: 'grid', gap: 14 };
@@ -74,10 +74,12 @@ export function BasaltScreen() {
         finally { setPending(''); }
     }
     const act = (model: string, action: string, more: object = {}) => run(model, async () => { setNow(await api.post<BasaltState>('/api/basalt', { model, action, ...more })); await refreshDownloads(); });
-    const use = async (id: string) => { if (await act(id, 'default')) selectRemoteModel({ connectionId: 'basalt', modelId: id }); };
+    const use = async (id: string) => { const ok = await act(id, 'default'); if (ok) selectRemoteModel({ connectionId: 'basalt', modelId: id }); return ok; };
+    // Loading a model also makes it the chat's model: otherwise the next message names the old one and Basalt switches back.
+    const load = async (id: string, used: boolean) => { if (used || await use(id)) await act(id, 'load'); };
     const failure = (id: string) => error?.id === id ? <p className="small inline-error" role="alert">{error.text}</p> : null;
     const installed = now?.models.filter(m => m.installed) ?? [], more = now?.models.filter(m => !m.installed) ?? [], pc = now?.pc;
-    return <Screen title="Model"><div className="stack stack--lg">
+    return <Screen title="Model" actions={now?.console ? <Btn icon="gauge" onClick={() => go('console')}>Engine console</Btn> : null}><div className="stack stack--lg">
       {now?.problem ? <p className="small inline-error" role="alert">{now.problem}</p> : null}
       {installed.map(m => {
         const busy = pending === m.id, used = m.id === inChat && m.isDefault;
@@ -87,7 +89,7 @@ export function BasaltScreen() {
               <p className="small" role="status">{busy ? 'Working…' : WORDS[m.state!] ?? m.state}</p></div>
             <div style={buttons}>
               {m.state === 'loaded' ? <Btn icon="stop" disabled={!!pending} onClick={() => void act(m.id, 'unload')}>Unload</Btn>
-                : <Btn icon="play" disabled={!!pending || !['ready', 'failed'].includes(m.state!)} onClick={() => void act(m.id, 'load')}>{m.state === 'loading' ? 'Loading…' : 'Load'}</Btn>}
+                : <Btn icon="play" disabled={!!pending || (streaming && !used) || !['ready', 'failed'].includes(m.state!)} onClick={() => void load(m.id, !!used)}>{m.state === 'loading' ? 'Loading…' : 'Load'}</Btn>}
               {used ? <Btn variant="primary" onClick={() => go('chat')}>Start chatting</Btn> : <Btn variant="primary" disabled={!!pending || streaming} onClick={() => void use(m.id)}>Use in chat</Btn>}
               {m.removable ? <Btn icon="trash" disabled={!!pending} onClick={() => setRemoving(m)}>{m.deletesFile ? 'Delete' : 'Remove'}</Btn> : null}
             </div>

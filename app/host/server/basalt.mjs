@@ -137,7 +137,14 @@ export async function createBasalt({ home, env = process.env, log = () => {}, ch
     const more = CATALOG.filter(m => !connection.models.some(x => x.id === m.id) && !usersOf(config, m).length)
       .map(m => ({ id: m.id, name: m.name, about: m.about, installed: false, size: m.size, blocked: tooBig(m, pc), onDisk: existsSync(join(modelsDir, m.file)) }));
     let diskFree = null; try { const d = statfsSync(dirname(found.config)); diskFree = d.bavail * d.bsize; } catch { /* not shown */ }
-    return { version: found.version, problem, models: [...models, ...more], pc: { gpu: machine?.gpu ?? null, ram: machine?.ram ?? null, diskFree, folder: modelsDir } };
+    // Basalt's own web console sits at the server's root; only offered while the server answers.
+    const consoleUrl = answer ? connection.baseUrl.replace(/\/v1$/, '/') : null;
+    return { version: found.version, problem, console: consoleUrl, models: [...models, ...more], pc: { gpu: machine?.gpu ?? null, ram: machine?.ram ?? null, diskFree, folder: modelsDir } };
+  }
+  /** What the Monitor page shows; basalt-monitor.mjs reads it. */
+  async function metrics() {
+    const [all, slots] = await Promise.all([ask('/metrics'), ask('/slots').catch(() => [])]);
+    return { metrics: all, slots: Array.isArray(slots) ? slots : [] };
   }
   /** Loads a model now instead of at the next message. It takes up to a minute, so the page follows it through state(). */
   async function load(id) {
@@ -249,5 +256,5 @@ export async function createBasalt({ home, env = process.env, log = () => {}, ch
     if (saving) throw new Error('Basalt is being changed. Try again in a moment.');
     return downloads.start(id);
   }
-  return { connection, start, stop, state, load, unload, setSettings, addFile, setDefault, remove, download, downloads };
+  return { connection, start, stop, state, metrics, load, unload, setSettings, addFile, setDefault, remove, download, downloads };
 }

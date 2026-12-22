@@ -67,6 +67,7 @@ export function badRequest(res) {
 export class InvalidJsonError extends Error {}
 
 export async function readBody(req, limit = 4 * 1024 * 1024) {
+  if (req.parsedBody !== undefined) return req.parsedBody;   // a route that had to look at the body before choosing a handler (index.mjs routeInference) leaves it here
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {

@@ -6,10 +6,24 @@ import { listenProblem } from './ports.mjs';
 import { badRequest, requestUrl } from './util.mjs';
 /** Sharing without a key is allowed (owner decision, 0.2.2): the person is told once, in plain words, and the app keeps offering to make a key. */
 export const NO_KEY_WARNING = 'No API key is set, so any device on this network can use your model. Create an API key to protect it.';
-export function createLocalShare({ handle, hasKey, changed = () => {}, host = '0.0.0.0', port = 8792, allowResponses = false }) {
+export function createLocalShare({ handle, hasKey, changed = () => {}, host = '0.0.0.0', port = 8792, allowResponses = false, phone = null }) {
   let listener = null, active = false;
-  const address = () => Object.values(os.networkInterfaces()).flat().find(n => n?.family === 'IPv4' && !n.internal)?.address ?? '127.0.0.1';
-  const state = () => ({ active, url: active ? `http://${host === '127.0.0.1' ? host : address()}:${listener.address().port}/v1` : null, warning: active && !hasKey() ? NO_KEY_WARNING : null });
+  const state = () => {
+    if (!active) return { active, url: null, urls: [], warning: null };
+    const boundPort = listener.address().port;
+    const sharingUrl = address => `http://${address}:${boundPort}/v1`;
+    const urls = new Map();
+    if (host === '0.0.0.0') {
+      for (const [interfaceName, entries] of Object.entries(os.networkInterfaces())) {
+        for (const entry of entries ?? []) {
+          if (entry?.family !== 'IPv4' || entry.internal || urls.has(entry.address)) continue;
+          urls.set(entry.address, { interfaceName, url: sharingUrl(entry.address) });
+        }
+      }
+    }
+    const interfaces = [...urls.values()];
+    return { active, url: interfaces[0]?.url ?? sharingUrl(host === '0.0.0.0' ? '127.0.0.1' : host), urls: interfaces, warning: !hasKey() ? NO_KEY_WARNING : null };
+  };
   async function start() {
     if (active) return state();
     if (listener) throw new Error('Sharing is already starting.');
@@ -30,6 +44,12 @@ export function createLocalShare({ handle, hasKey, changed = () => {}, host = '0
         res.setHeader('access-control-allow-headers', String(req.headers['access-control-request-headers'] ?? '') || 'authorization, content-type, x-api-key, x-strata-client, anthropic-version, anthropic-beta');
         res.setHeader('access-control-max-age', '600');
         if (method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+      }
+      // The phone routes (Cinder on Android): their own handler, which requires the API key itself, with or without one set for /v1.
+      if (phone && path.startsWith(phone.prefix)) {
+        try { await phone.handle(req, res, path, method); }
+        catch { if (!res.headersSent) res.writeHead(500); res.end('Request failed'); }
+        return;
       }
       const isResponsesPost = allowResponses && path === '/v1/responses' && method === 'POST';
       if (!isResponsesPost && !['/v1/models','/v1/chat/completions','/v1/messages'].includes(path)) { res.writeHead(404); res.end('Not found'); return; }

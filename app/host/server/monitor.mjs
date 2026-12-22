@@ -74,6 +74,9 @@ export function watch() {
   watchedUntil = Date.now() + WATCH_MS;
   if (wasIdle) sensorsAt = 0;                                    // opening the Monitor after a quiet spell reads the card at once
 }
+/** Basalt's numbers (basalt-monitor.mjs): asked every second while the Monitor screen is open. */
+let basaltSource = null;
+export function setBasalt(source) { basaltSource = source; }
 export function setLiveProbe(probe) { liveProbe = typeof probe === 'function' ? probe : () => false; }
 let systemReading=null;
 /* CPU and SSD temperatures (null where this PC cannot give one) and the GPU energy used since the host started (#3628). */
@@ -133,6 +136,7 @@ function tick() {
   const isLive=supervisor.status().running||!!liveProbe();
   const isWatched=now<watchedUntil;
   const hasClients=!hubRef||hubRef.size>0;
+  if(isWatched&&hasClients)void basaltSource?.poll();
   const allowWindowsPoll=isWatched||(isLive&&hasClients);
   if(allowWindowsPoll)windowsActiveUntil=Math.max(windowsActiveUntil,isWatched?watchedUntil:now);
   const pace=sensorPace({live:isLive,watchedUntil,now});
@@ -246,6 +250,7 @@ export function snapshot() {
     history: state.history,
     totals: { ...state.totals },
     telemetry: { ...state.telemetry, system:systemReading?'sensor':'none' },
+    basalt: basaltSource?.view(state.history) ?? null,
     engine: {
       status: engine.status,
       running: engine.running,

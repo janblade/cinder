@@ -108,6 +108,11 @@ test('the busy-port notice and the shell notifier come only from the shell', asy
   assert.equal(seen[0][0], 'http://127.0.0.1:5555/shell/notify?title=Strata%20needs%20your%20answer&body=a%20%26%20b%3F');
   assert.equal(seen[0][1].headers.authorization, 'Bearer secret');
   assert.equal(seen[0][1].method, 'POST');
+  assert.deepEqual(await notifier.setFrame('starfield'), { updated: false }, 'the reply decides, and it said shown, not updated');
+  assert.equal(seen[1][0], 'http://127.0.0.1:5555/shell/frame?look=starfield');
+  assert.equal(seen[1][1].headers.authorization, 'Bearer secret');
+  for (const bad of ['dark', '#ff0000', 'starfield&x=1', undefined]) assert.deepEqual(await notifier.setFrame(bad), { updated: false });
+  assert.equal(seen.length, 2, 'only the two names reach the shell');
 });
 
 test('the finished-work sound is opt-in, quiet for quick answers in front, and never twice in a row', async () => {
@@ -229,4 +234,5 @@ test('the host route for the shell: a browser has no shell, the port choice is s
   assert.equal((await get('/api/shell')).pinnedPort, 47900, 'a refused port changes nothing');
   assert.equal((await (await post('/api/shell/prefs', { port: null })).json()).pinnedPort, null);
   assert.deepEqual(await (await post('/api/shell/notify', { title: 'T', body: 'B' })).json(), { shown: false });
+  assert.deepEqual(await (await post('/api/shell/frame', { look: 'starfield' })).json(), { updated: false }, 'no desktop shell here');
 });

@@ -47,5 +47,11 @@
  "ui46": "Skip this question and let the assistant continue",
  "ui47": "Skipping…",
  "ui48": "Sending…",
- "ui49": "Answer the question above to continue…"
+ "ui49": "Answer the question above to continue…",
+ "ui50": "Question waiting for your answer",
+ "ui51": "Expand question",
+ "ui52": "Minimize question",
+ "ui53": "Engine console",
+ "ui54": "Keep a chat under",
+ "ui55": "However big the window, the chat stays under this size and its older part becomes a summary. A local model reads a long chat slowly and loses track in it; a smaller chat stays quick and sharp."
 }

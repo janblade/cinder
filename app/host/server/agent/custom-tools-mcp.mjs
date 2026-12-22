@@ -11,13 +11,21 @@
  * commands of its own). A command runs in the shell that suits it (PowerShell for a Windows command that reads as PowerShell, cmd.exe for
  * the rest, sh elsewhere), in its own folder or the one the assistant names, gets 2 minutes unless its tool allows more (up to an hour) and
  * 20,000 characters of output (custom-command-run.mjs).
+ *
+ * In an instruction tool's text, {cinder} stands for the folder Cinder.exe runs from (the app folder, three levels above this file:
+ * <app>/host/server/agent), so a tool can name a place beside the app, such as {cinder}\memory, that follows the install.
  */
 import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { runCommand } from './custom-command-run.mjs';
 
 const [mode, file] = process.argv.slice(2);
 if (!['instructions', 'commands'].includes(mode) || !file) { console.error('usage: custom-tools-mcp.mjs instructions|commands <tools.json>'); process.exit(2); }
+
+const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const withPlaces = text => text.replaceAll('{cinder}', APP_DIR);
 
 const load = () => { try { return JSON.parse(readFileSync(file, 'utf8'))[mode] ?? {}; } catch { return {}; } };
 
@@ -35,7 +43,7 @@ function listTools() {
 async function call(name, args) {
   const t = load()[name];
   if (!t) return { isError: true, content: [{ type: 'text', text: 'That tool is no longer available.' }] };
-  if (mode === 'instructions') return { content: [{ type: 'text', text: String(t.text ?? '') }] };
+  if (mode === 'instructions') return { content: [{ type: 'text', text: withPlaces(String(t.text ?? '')) }] };
   const r = await runCommand({ command: String(t.command ?? ''), input: args?.input, callCwd: args?.cwd, cwd: t.cwd, shell: t.shell, timeoutSec: t.timeoutSec });
   return { isError: !r.ok, content: [{ type: 'text', text: r.text }] };
 }

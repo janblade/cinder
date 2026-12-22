@@ -62,7 +62,7 @@ export function createChatStore({ dir, io = realIo, privateDir = () => {}, now =
 
   const fileOf = id => join(root, `${id}.json`);
   const bytesOf = text => Buffer.byteLength(text, 'utf8');
-  const entryOf = (id, rev, session, bytes) => ({ id, rev, createdAt: session?.createdAt ?? null, updatedAt: session?.updatedAt ?? null, bytes, title: typeof session?.title === 'string' ? session.title.slice(0, 200) : '' });
+  const entryOf = (id, rev, session, bytes) => ({ id, rev, createdAt: session?.createdAt ?? null, updatedAt: session?.updatedAt ?? null, bytes, title: typeof session?.title === 'string' ? session.title.slice(0, 200) : '', ...(typeof session?.preferences?.remoteModel?.modelId === 'string' ? { model: session.preferences.remoteModel.modelId.slice(0, 200) } : {}), ...(session?.archived === true ? { archived: true } : {}) });
 
   // A chain, so saves of one host never overlap: the file, the index and the conflicts folder change one save at a time.
   let chain = Promise.resolve();

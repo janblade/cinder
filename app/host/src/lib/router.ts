@@ -10,6 +10,7 @@ export const ROUTES = [
   'tuning',
   'serving',
   'monitor',
+  'console',
   'tasks',
   'skills',
   'settings',

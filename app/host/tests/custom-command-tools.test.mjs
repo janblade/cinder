@@ -142,3 +142,27 @@ test('the tool server over stdio: the call may name a folder, and the tool\'s ow
     assert.match(missing.content[0].text, /does not exist/);
   } finally { child.kill(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('an instruction tool\'s {cinder} becomes the folder Cinder.exe runs from; other text is passed on as written', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'strata-insrv-')));
+  const file = join(dir, 'tools.json');
+  writeFileSync(file, JSON.stringify({ instructions: {
+    memory: { description: 'Memory.', text: 'Memory lives in {cinder}\\memory. Index: {cinder}\\memory\\MEMORY.md. {other} stays.' },
+    plain: { description: 'Plain.', text: 'No places here.' },
+  } }));
+  const app = fileURLToPath(new URL('../..', import.meta.url)).replace(/[\\/]$/, '');
+  const child = spawn(process.execPath, [SERVER, 'instructions', file], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const lines = []; let buffer = '';
+  child.stdout.on('data', d => { buffer += d; let i; while ((i = buffer.indexOf('\n')) >= 0) { lines.push(JSON.parse(buffer.slice(0, i))); buffer = buffer.slice(i + 1); } });
+  const ask = async (id, method, params) => {
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    for (let n = 0; n < 200; n++) { const hit = lines.find(l => l.id === id); if (hit) return hit.result; await new Promise(r => setTimeout(r, 25)); }
+    throw new Error('no answer');
+  };
+  try {
+    const memory = await ask(1, 'tools/call', { name: 'memory', arguments: {} });
+    assert.equal(memory.content[0].text, `Memory lives in ${app}\\memory. Index: ${app}\\memory\\MEMORY.md. {other} stays.`);
+    const plain = await ask(2, 'tools/call', { name: 'plain', arguments: {} });
+    assert.equal(plain.content[0].text, 'No places here.');
+  } finally { child.kill(); rmSync(dir, { recursive: true, force: true }); }
+});

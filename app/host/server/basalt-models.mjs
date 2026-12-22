@@ -1,6 +1,6 @@
 /**
- * The models Cinder offers, and their download. Every file is pinned (repository commit, size, SHA-256) and all come from the pages Basalt's own
- * list names. `entry` is what the model gets in basalt_config.json; `vramGb` / `ramGb` are the smallest card and memory it runs on.
+ * The models Cinder offers, and their download. Every file is pinned (repository commit, size, SHA-256) and come from the pages Basalt's own
+ * list names; the uncensored Qwen4 is a community file with the same layout. `entry` is what the model gets in basalt_config.json; `vramGb` / `ramGb` are the smallest card and memory it runs on.
  */
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync, statfsSync, truncateSync } from 'node:fs';
@@ -13,6 +13,9 @@ const pack = (repo, commit, file, size, sha256) => ({ file, size, sha256, url: `
 export const CATALOG = [
   { id: 'qwen4-35b-a3b', name: 'Qwen4 35B', about: 'Chat, coding and pictures.', vramGb: 16, ramGb: 48, maxContext: 1048576, pictures: true, drafters: true, ramTiers: true, table: 13, kv: ['int8', 'fp16', 'nvfp4'],
     ...pack('jesdga/Qwen4-35B-A3B-Basalt', '3d1e574e197542d0609eb1a29729cdb6e8498602', 'Qwen4-35B-A3B-NVFP4.basalt', 34384266513, '09bc931b1a7b8e2544fcc2b9d8c567f72e778fd4b4cbad0d7c21f7a74e3d07c0'),
+    entry: { ...common, 'max-context': 262144, kv: 'int8', 'ple-io': 'direct', vision: 'dynamic', 'resident-budget-gib': 10 } },
+  { id: 'qwen4-35b-a3b-uncensored', name: 'Qwen4 35B Uncensored', about: 'Qwen4 35B with its refusals removed, by OpenUncensored and johnlockejrr.', vramGb: 16, ramGb: 48, maxContext: 1048576, pictures: true, drafters: true, ramTiers: true, table: 13, kv: ['int8', 'fp16', 'nvfp4'],
+    ...pack('johnlockejrr/Qwen4-35B-A3B-Uncensored-Basalt', 'd253212481dc43eb0102c43f3366b8441a7de5f0', 'Qwen4-35B-A3B-Uncensored.basalt', 34384266160, '8789e0da3c50dbc8357f583b9d134c96d3409738e3a23aa025b83416446b3c78'),
     entry: { ...common, 'max-context': 262144, kv: 'int8', 'ple-io': 'direct', vision: 'dynamic', 'resident-budget-gib': 10 } },
   { id: 'gemma-4-26b', name: 'Gemma 4 26B', about: 'Chat and pictures, by Google.', vramGb: 16, ramGb: 32, maxContext: 262144, pictures: true, kv: ['fp8', 'fp16'],
     ...pack('jesdga/Gemma-4-Basalt', 'aec7c37c4ed2c0066d56d8597aa064f0114c81e6', 'Gemma-4-26B-A4B-it-NVFP4-F8.basalt', 18425226881, '47b5c5a4fcabee663544a4a6b1f7551bfe780b4925b02b6f1cd0ff5ae8e2db9d'),

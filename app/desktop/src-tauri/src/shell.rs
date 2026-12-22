@@ -165,6 +165,44 @@ pub fn clean_text(text: &str, max: usize) -> String {
     text.chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string()
 }
 
+/// The window frame for a look the page names: (caption, text, border) as Windows COLORREFs (0x00BBGGRR), or None for the system's own
+/// frame. Only names are accepted from the page, never colours. Starfield: navy bar #071420, pale cyan title #d9f3f4, blue metal edge #4f86b8.
+pub fn frame_colors(look: &str) -> Option<(u32, u32, u32)> {
+    match look {
+        "starfield" => Some((0x0020_1407, 0x00F4_F3D9, 0x00B8_864F)),
+        _ => None,
+    }
+}
+
+/// Paints the main window's title bar and border for a look (Windows 11; older Windows ignores the colours and keeps only dark mode).
+/// Any other look hands the frame back to Windows. Returns whether the window was found.
+#[cfg(windows)]
+pub fn set_frame(app: &tauri::AppHandle, look: &str) -> bool {
+    use tauri::Manager;
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(hwnd: *mut core::ffi::c_void, attribute: u32, value: *const core::ffi::c_void, size: u32) -> i32;
+    }
+    const BORDER: u32 = 34; // DWMWA_BORDER_COLOR
+    const CAPTION: u32 = 35; // DWMWA_CAPTION_COLOR
+    const TEXT: u32 = 36; // DWMWA_TEXT_COLOR
+    const DEFAULT: u32 = 0xFFFF_FFFF; // DWMWA_COLOR_DEFAULT
+    let Some(window) = app.get_webview_window("main") else { return false };
+    let colors = frame_colors(look);
+    // Dark caption buttons with the dark bar; None gives the theme back to the system, as before any look was chosen.
+    let _ = window.set_theme(colors.map(|_| tauri::Theme::Dark));
+    let Ok(hwnd) = window.hwnd() else { return false };
+    let (caption, text, border) = colors.unwrap_or((DEFAULT, DEFAULT, DEFAULT));
+    for (attribute, value) in [(CAPTION, caption), (TEXT, text), (BORDER, border)] {
+        unsafe { DwmSetWindowAttribute(hwnd.0 as *mut core::ffi::c_void, attribute, &value as *const u32 as *const core::ffi::c_void, 4) };
+    }
+    true
+}
+#[cfg(not(windows))]
+pub fn set_frame(_app: &tauri::AppHandle, _look: &str) -> bool {
+    false
+}
+
 /// The tray menu: (open, quit, tooltip), in the app's language.
 pub fn tray_labels(language: &str) -> (&'static str, &'static str, &'static str) {
     match language {
@@ -435,6 +473,14 @@ mod tests {
         assert_eq!(percent_decode("%C3%A4"), "ä");
         assert_eq!(clean_text("a\nb\u{7}c", 10), "abc");
         assert_eq!(clean_text("abcdef", 3), "abc");
+    }
+
+    #[test]
+    fn only_named_looks_colour_the_window_frame() {
+        assert_eq!(frame_colors("starfield"), Some((0x0020_1407, 0x00F4_F3D9, 0x00B8_864F)));
+        for other in ["default", "", "dark", "light", "#ff0000", "starfield "] {
+            assert_eq!(frame_colors(other), None, "{other}");
+        }
     }
 
     #[test]

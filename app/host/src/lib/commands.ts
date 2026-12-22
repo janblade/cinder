@@ -57,7 +57,7 @@ export const APP_COMMANDS: AppCommand[] = [
 /** All model version changes happen on the Model screen. */
 export function getCommands(): AppCommand[] {
   const state = getState();
-  const dark = state.theme === 'dark' || (state.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const dark = state.theme === 'dark' || state.theme === 'starfield' || (state.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   const commands: AppCommand[] = [
     ...APP_COMMANDS,
     ...Array.from({ length: 6 }, (_, index) => ({ id: `chat:slot:${index + 1}`, label: `Chat ${index + 1}`, icon: 'chat' as const, group: 'Chat' as const, key: String(index + 1), hint: recentChats(state.sessions, state.activeSession)[index]?.title, available: () => !!recentChats(getState().sessions, getState().activeSession)[index], unavailable: 'No saved chat in this position.', run: () => { const session = recentChats(getState().sessions, getState().activeSession)[index]; if (session) { selectSession(session.id); go('chat', session.id); } } })),

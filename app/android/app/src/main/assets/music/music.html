@@ -1,0 +1,73 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' data:; media-src blob: data:">
+<style>
+ html,body{margin:0;padding:0;background:#fff;color:#111}
+ #paper{padding:4px;background:#fff}
+ #paper svg{display:block;max-width:100%}
+ #err{color:#b00020;font:13px sans-serif;padding:8px}
+</style>
+<script src="abcjs.js"></script>
+</head><body>
+<div id="paper"></div><div id="err"></div>
+<script>
+// The ABC text, tempo and instrument come from the app through the Android bridge as plain data (pulled, never injected into script).
+var abcjs = window.ABCJS;
+var BASE = location.origin + "/assets/sf/";
+var visual = null, synth = null, ctx = null, playing = false, paused = false;
+function state(){ return JSON.parse(Android.getState()); }
+function report(){ try { Android.onHeight(Math.ceil(document.documentElement.scrollHeight)); } catch(e){} }
+function refresh(){
+  var s = state(); document.getElementById("err").textContent = "";
+  try {
+    var r = abcjs.renderAbc("paper", s.abc, { responsive: "resize", staffwidth: 700, add_classes: true });
+    visual = r[0];
+    var w = visual && visual.warnings ? visual.warnings : null;
+    if (!visual || !visual.lines || visual.lines.length === 0) document.getElementById("err").textContent = "No music found in this text.";
+    else if (w && w.length) document.getElementById("err").innerHTML = "";
+    var bpm = visual && visual.getBpm ? visual.getBpm() : 120;
+    Android.onInfo(JSON.stringify({ bpm: Math.round(bpm || 120) }));
+  } catch (e) { document.getElementById("err").textContent = "Cannot read this ABC: " + e; }
+  report(); setTimeout(report, 300);
+}
+function stopSynth(){
+  try { if (synth) synth.stop(); } catch(e){}
+  playing = false; paused = false; Android.onPlaying(false);
+}
+function toggle(){
+  if (playing) { try { synth.pause(); } catch(e){} playing = false; paused = true; Android.onPlaying(false); }
+  else if (paused) { try { synth.resume(); } catch(e){} playing = true; paused = false; Android.onPlaying(true); }
+  else play();
+}
+async function play(){
+  var s = state();
+  if (!visual) { refresh(); if (!visual) return; }
+  stopSynth();
+  try {
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    await ctx.resume();
+    synth = new abcjs.synth.CreateSynth();
+    // Only four instruments are bundled, so the ABC's own %%MIDI program lines are dropped and the chosen instrument plays every voice.
+    var clean = s.abc.replace(/^%%MIDI\s+program[^\n]*\n?/gmi, "").replace(/\[I:\s*MIDI\s*=\s*program[^\]]*\]/gi, "").replace(/^V:.*\bprogram=\d+.*$/gmi, function(l){ return l.replace(/\s*program=\d+/i, ""); });
+    var vis = abcjs.renderAbc("*", clean, {})[0] || visual;
+    var qpm = Math.max(20, Math.round((vis.getBpm() || 120) * s.tempoPct / 100));
+    await synth.init({ visualObj: vis, audioContext: ctx, millisecondsPerMeasure: vis.millisecondsPerMeasure(qpm),
+      options: { soundFontUrl: BASE, soundfontUrl: BASE, program: s.program } });
+    await synth.prime();
+    playing = true; Android.onPlaying(true);
+    synth.start();
+    var total = (synth.duration || vis.getTotalTime()) * 1000 / (s.tempoPct / 100);
+    setTimeout(function(){ if (playing) { stopSynth(); } }, Math.max(1000, total + 1500));
+  } catch (e) { playing = false; Android.onPlaying(false); document.getElementById("err").textContent = "Playback failed: " + e; }
+}
+function midi(){
+  try {
+    var s = state();
+    var bytes = abcjs.synth.getMidiFile(s.abc, { midiOutputType: "binary" })[0];
+    var bin = ""; for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    Android.onMidi(btoa(bin));
+  } catch (e) { Android.onMidi(""); }
+}
+document.addEventListener("DOMContentLoaded", refresh);
+</script></body></html>

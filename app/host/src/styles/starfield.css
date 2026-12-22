@@ -1,0 +1,229 @@
+/* Starfield: the Deep Space look of OptiScaler-F5's Compact view (a ship's console: blue metal around a cyan screen,
+   lit keys, orange console keys), as an Appearance choice. It runs on top of the dark theme (data-theme="dark" is set
+   with it), so every dark rule still applies; this file only swaps the colours and adds the console touches.
+   Loaded just before liquid.css (which stays last); every rule starts with :root[data-skin], so it outranks the [data-theme] and liquid.css rules it overrides.
+   Font: Share Tech Mono, SIL Open Font License 1.1 (public/fonts/ShareTechMono-OFL.txt). */
+
+@font-face { font-family: "Share Tech Mono"; src: url("/fonts/ShareTechMono-Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+
+:root[data-skin='starfield'] {
+  --sf-lit: #f5f3da;
+  --sf-orange: #e08a3c;
+  --sf-metal: #1f4f80;
+  --sf-metal-edge: #4f86b8;
+  --sf-edge: #3f7d8c;
+  --sf-mono: "Share Tech Mono", ui-monospace, Consolas, monospace;
+  /* The console lettering everywhere, chat included (a font chosen in Settings still wins: it is set inline on <html>). */
+  --st-font: var(--sf-mono);
+  --sf-pane: color-mix(in srgb, var(--st-stage-bg) 72%, #0c2436);
+
+  --st-bg: #050d16;
+  --st-stage-bg: #071420;
+  --st-surface: #0b1c2b;
+  --st-surface-2: #0e2636;
+  --st-line: #22495b;
+  --st-line-soft: #163445;
+  --st-hairline: #1b3d4e;
+  --st-card-edge: #22495b;
+  --st-ink: #d9f3f4;
+  --st-ink-soft: #b4d9de;
+  --st-ink-muted: #7fa9b3;
+  --st-icon: #9cc9d1;
+
+  --st-accent: #66dde8;
+  --st-accent-hover: #8be8f0;
+  --st-accent-ink: #05121c;
+  --st-accent-tint: rgba(102, 221, 232, .12);
+  --st-accent-text: #7fe6ef;
+  --st-focus: #f5f3da;
+
+  --st-info: #66b8e8;     --st-info-tint: rgba(102, 184, 232, .12);  --st-info-text: #9fd3f2;
+  --st-warn: #ffb454;     --st-warn-tint: rgba(255, 180, 84, .12);   --st-warn-text: #ffc77e;
+  --st-danger: #ff7f70;   --st-danger-tint: rgba(255, 127, 112, .12); --st-danger-text: #ffa498;
+
+  --st-accent-surface: color-mix(in srgb, var(--st-accent) 22%, var(--st-surface));
+  --st-accent-surface-hover: color-mix(in srgb, var(--st-accent) 30%, var(--st-surface));
+  --st-accent-surface-ink: #aef3f8;
+  --st-accent-surface-edge: color-mix(in srgb, var(--st-accent) 46%, transparent);
+
+  --st-select-bg: #1f6f7a;
+  --st-select-ink: #ffffff;
+
+  --st-code-bg: #040b12;
+  --st-code-head-bg: rgba(102, 221, 232, .05);
+  --st-inline-code-bg: rgba(102, 221, 232, .12);
+  --st-inline-code-ink: #9ff0f6;
+  --st-inline-code-edge: rgba(102, 221, 232, .2);
+
+  --st-ambient-warm: color-mix(in srgb, var(--sf-orange) 10%, transparent);
+  --st-ambient-cool: color-mix(in srgb, var(--st-accent) 12%, transparent);
+  --st-ambient-pearl: color-mix(in srgb, var(--sf-metal-edge) 10%, transparent);
+  --st-glass-rim: rgba(102, 221, 232, .16);
+}
+
+/* Deep space behind everything: a few hundred faint stars in three sizes, drawn once (no animation, no images). */
+:root[data-skin='starfield'] body {
+  background-color: var(--st-bg);
+  background-image:
+    radial-gradient(1px 1px at 12% 18%, rgba(217, 243, 244, .55), transparent 60%),
+    radial-gradient(1px 1px at 72% 9%, rgba(217, 243, 244, .45), transparent 60%),
+    radial-gradient(1.5px 1.5px at 38% 64%, rgba(245, 243, 218, .5), transparent 60%),
+    radial-gradient(1px 1px at 88% 52%, rgba(217, 243, 244, .4), transparent 60%),
+    radial-gradient(1px 1px at 55% 33%, rgba(102, 221, 232, .45), transparent 60%),
+    radial-gradient(1.5px 1.5px at 6% 82%, rgba(217, 243, 244, .4), transparent 60%),
+    radial-gradient(1px 1px at 94% 88%, rgba(245, 243, 218, .45), transparent 60%),
+    radial-gradient(1px 1px at 27% 44%, rgba(217, 243, 244, .3), transparent 60%),
+    radial-gradient(900px 600px at 85% -10%, rgba(31, 79, 128, .28), transparent 70%),
+    radial-gradient(700px 500px at -10% 110%, rgba(224, 138, 60, .07), transparent 70%);
+  background-size: 173px 173px, 241px 241px, 311px 311px, 197px 197px, 277px 277px, 353px 353px, 229px 229px, 131px 131px, 100% 100%, 100% 100%;
+  background-repeat: repeat, repeat, repeat, repeat, repeat, repeat, repeat, repeat, no-repeat, no-repeat;
+}
+/* The work area is a console screen: a little see-through so the stars show at its edges, framed in blue metal. */
+:root[data-skin='starfield'] .main {
+  background: color-mix(in srgb, var(--st-stage-bg) 92%, transparent);
+}
+@media (min-width: 768px) {
+  :root[data-skin='starfield'] .app:not([data-focus='true']) > .main {
+    border: 1px solid var(--sf-metal-edge);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--sf-metal) 55%, transparent), 0 0 24px rgba(102, 221, 232, .08), inset 0 1px 0 rgba(102, 221, 232, .1);
+  }
+}
+:root[data-skin='starfield'] .nav { background: color-mix(in srgb, var(--st-bg) 70%, transparent); }
+
+/* Console lettering on titles, navigation, buttons and figures; reading text stays in the normal font. */
+:root[data-skin='starfield'] .main__title,
+:root[data-skin='starfield'] .h3,
+:root[data-skin='starfield'] .navitem,
+:root[data-skin='starfield'] .st-btn,
+:root[data-skin='starfield'] .enginechip__title,
+:root[data-skin='starfield'] .enginechip__sub,
+:root[data-skin='starfield'] .menu__item {
+  font-family: var(--sf-mono);
+  letter-spacing: .03em;
+}
+:root[data-skin='starfield'] .main__title { letter-spacing: .08em; text-transform: uppercase; color: var(--st-accent); }
+:root[data-skin='starfield'] .main__head { border-bottom: 1px solid var(--sf-edge); }
+
+/* The page you are on is a lit orange console key. */
+:root[data-skin='starfield'] .navitem[aria-current='page'] {
+  background: var(--sf-orange);
+  color: #1a0d00;
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px #03090f, 0 0 10px rgba(224, 138, 60, .25);
+}
+:root[data-skin='starfield'] .navitem[aria-current='page'] svg,
+:root[data-skin='starfield'] .navitem[aria-current='page'] .navitem__icon { color: #1a0d00; }
+:root[data-skin='starfield'] .navitem:hover:not([aria-current='page']) { color: var(--sf-lit); }
+
+/* Cards are screen panes with a cyan edge. */
+:root[data-skin='starfield'] .st-card { border-color: var(--st-line); box-shadow: inset 0 1px 0 rgba(102, 221, 232, .06); }
+
+/* The main button lights up like a pressed key. */
+:root[data-skin='starfield'] .st-btn--primary {
+  background: var(--sf-lit);
+  color: #05121c;
+  box-shadow: 0 0 12px rgba(245, 243, 218, .25), inset 0 0 0 1px var(--sf-lit);
+}
+:root[data-skin='starfield'] .st-btn--primary:hover:not(:disabled) { background: #ffffff; box-shadow: 0 0 14px rgba(245, 243, 218, .35), inset 0 0 0 2px var(--st-accent); }
+
+/* Progress bars as reactor bars: thin plates. */
+:root[data-skin='starfield'] .st-progress__bar,
+:root[data-skin='starfield'] progress::-webkit-progress-value {
+  background: repeating-linear-gradient(90deg, var(--sf-lit) 0 3px, transparent 3px 5px);
+}
+
+:root[data-skin='starfield'] ::selection { background: var(--st-select-bg); color: var(--st-select-ink); }
+
+/* ---- Cards: screen panes with lit corner brackets, like the HUD of a ship's console ----
+   Eight thin bars drawn over the border corners (background-origin border-box), above a faint glow from the top edge. */
+:root[data-skin='starfield'] :is(.st-card, .usage-card, .bcol, .skill-row, .settings-search) {
+  --sf-c: color-mix(in srgb, var(--st-accent) 80%, transparent);
+  background-color: var(--sf-pane);
+  background-image:
+    linear-gradient(var(--sf-c), var(--sf-c)), linear-gradient(var(--sf-c), var(--sf-c)),
+    linear-gradient(var(--sf-c), var(--sf-c)), linear-gradient(var(--sf-c), var(--sf-c)),
+    linear-gradient(var(--sf-c), var(--sf-c)), linear-gradient(var(--sf-c), var(--sf-c)),
+    linear-gradient(var(--sf-c), var(--sf-c)), linear-gradient(var(--sf-c), var(--sf-c)),
+    linear-gradient(180deg, rgba(102, 221, 232, .06), transparent 45%);
+  background-size: 14px 2px, 2px 14px, 14px 2px, 2px 14px, 14px 2px, 2px 14px, 14px 2px, 2px 14px, 100% 100%;
+  background-position: left top, left top, right top, right top, left bottom, left bottom, right bottom, right bottom, 0 0;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+  border: 1px solid color-mix(in srgb, var(--sf-edge) 70%, transparent);
+  border-radius: 2px;
+  box-shadow: inset 0 0 24px rgba(3, 9, 15, .55);
+}
+:root[data-skin='starfield'] :is(.st-card, .usage-card, .bcol, .skill-row):hover { --sf-c: var(--sf-lit); }
+/* Card titles read like the console's section bars */
+:root[data-skin='starfield'] :is(.st-card, .usage-card, .bcol) :is(h2, h3, .h3) {
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--st-accent);
+}
+/* Small tiles inside a card (the chat page's stats) are plain screen cells */
+:root[data-skin='starfield'] .usage-card :is(.st-card, [class*='tile'], [class*='stat']) {
+  background: #03090f;
+  border-color: var(--st-line-soft);
+  box-shadow: none;
+}
+
+/* ---- The message box: a console input with orange brackets, lit when you type ---- */
+:root[data-skin='starfield'] .st-composer {
+  --sf-c: var(--sf-orange);
+  background-color: #040c14;
+  background-image:
+    linear-gradient(var(--sf-c), var(--sf-c)), linear-gradient(var(--sf-c), var(--sf-c)),
+    linear-gradient(var(--sf-c), var(--sf-c)), linear-gradient(var(--sf-c), var(--sf-c)),
+    linear-gradient(var(--sf-c), var(--sf-c)), linear-gradient(var(--sf-c), var(--sf-c)),
+    linear-gradient(var(--sf-c), var(--sf-c)), linear-gradient(var(--sf-c), var(--sf-c));
+  background-size: 16px 2px, 2px 16px, 16px 2px, 2px 16px, 16px 2px, 2px 16px, 16px 2px, 2px 16px;
+  background-position: left top, left top, right top, right top, left bottom, left bottom, right bottom, right bottom;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+  border: 1px solid var(--sf-edge);
+  border-radius: 2px;
+}
+:root[data-skin='starfield'] .st-composer:focus-within {
+  --sf-c: var(--sf-lit);
+  border-color: var(--st-accent);
+  box-shadow: 0 0 0 1px rgba(102, 221, 232, .25), 0 0 18px rgba(102, 221, 232, .12);
+}
+
+/* ---- Message bubbles: your own messages on a cyan-tinted screen, square corners ---- */
+:root[data-skin='starfield'] .st-bubble {
+  border-radius: 2px;
+  border: 1px solid color-mix(in srgb, var(--st-accent) 40%, transparent);
+  border-left: 3px solid var(--st-accent);
+}
+
+/* ---- Dialogs and pop-ups: the blue metal frame with four screws ---- */
+:root[data-skin='starfield'] :is(.dialog-surface, .modal) {
+  border: 1px solid var(--sf-metal-edge);
+  border-radius: 4px;
+  background-color: var(--st-stage-bg);
+  background-image:
+    radial-gradient(circle at 9px 9px, #8fb4d4 0 2.2px, #0c2339 2.3px 3.2px, transparent 3.3px),
+    radial-gradient(circle at calc(100% - 9px) 9px, #8fb4d4 0 2.2px, #0c2339 2.3px 3.2px, transparent 3.3px),
+    radial-gradient(circle at 9px calc(100% - 9px), #8fb4d4 0 2.2px, #0c2339 2.3px 3.2px, transparent 3.3px),
+    radial-gradient(circle at calc(100% - 9px) calc(100% - 9px), #8fb4d4 0 2.2px, #0c2339 2.3px 3.2px, transparent 3.3px);
+  background-repeat: no-repeat;
+  box-shadow: 0 0 0 5px var(--sf-metal), 0 0 0 6px var(--sf-metal-edge), 0 24px 60px rgba(0, 0, 0, .6);
+}
+
+/* ---- Tabs: a row of console keys, the chosen one lit orange ---- */
+:root[data-skin='starfield'] .st-tabs { background: #03090f; border: 1px solid var(--st-line); border-radius: 3px; }
+:root[data-skin='starfield'] :is(.st-tab[aria-selected='true'], .st-tab[aria-checked='true'], .settingsindex__item[aria-selected='true']) {
+  background: var(--sf-orange);
+  color: #1a0d00;
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px #03090f;
+}
+
+/* ---- The model chip in the side bar: a metal key ---- */
+:root[data-skin='starfield'] .enginechip {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--sf-metal) 70%, var(--st-bg)), color-mix(in srgb, var(--sf-metal) 35%, var(--st-bg)));
+  border: 1px solid var(--sf-metal-edge);
+  border-radius: 3px;
+}
+
+:root[data-skin='starfield'] :is(.st-tab[aria-selected='true'], .st-tab[aria-checked='true'], .settingsindex__item[aria-selected='true']) svg { color: #1a0d00; }

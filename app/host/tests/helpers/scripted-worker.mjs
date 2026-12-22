@@ -197,6 +197,12 @@ export async function startScriptedWorker({ port = 0, chunkDelayMs = 40, model =
       }
       if (step === 'cut') { const tail = '<tool_call>\n<function=read>\n<parameter=file_path>\n'; return markup(`Reading it.\n${tail}`, { strata_unread_tool_markup: { reason: 'cut_off', chars: tail.length } }); }
       if (step === 'junk') { const tail = '<tool_call>\n<=true>\n</tool_call>'; return markup(`Reading it.\n${tail}`, { strata_unread_tool_markup: { reason: 'unreadable', chars: tail.length } }); }
+      if (step === 'think') {
+        // reasoning that repeats (the turn guard's repeated-thinking), as SCRIPT:repeatthinking does
+        const thought = 'I will look again at the same option and retrace the same checks before deciding what to do. ';
+        for (let i = 0; i < 80 && !closed; i++) { send({ role: 'assistant', reasoning_content: thought }); await delay(chunkDelayMs); }
+        return closed ? undefined : finish('stop', 1800);
+      }
       if (step === 'length') { send({ role: 'assistant', content: 'A partial answer.' }); return finish('length', 100); }
       if (step === 'read') return toolCall('read', { file_path: file });
       return say(['All done after the tool step.']);

@@ -232,7 +232,7 @@ export interface TunnelState { status: 'idle' | 'starting' | 'connected' | 'stop
 
 export interface ServingState {
   tunnel?: TunnelState;
-  sharing?: { active: boolean; url: string | null; warning?: string | null };
+  sharing?: { active: boolean; url: string | null; urls?: { interfaceName: string; url: string }[]; warning?: string | null };
   revision?: number;
   running: boolean;
   baseUrl: string;
@@ -268,7 +268,10 @@ export interface MonitorSample {
   cpus?: CpuReading[];
 }
 
+/** Basalt's numbers; only the Monitor page uses them, the chat keeps its own. `speeds` belongs to `history`, sample by sample. */
+export type BasaltMonitor = Pick<MonitorState, 'phase' | 'phaseLabel' | 'prompt' | 'generation' | 'outputTps' | 'promptTps' | 'queue' | 'context' | 'expertCache' | 'requests'> & { model: string | null; telemetry: { throughput: string; context: string }; totals: Partial<MonitorState['totals']>; speeds?: { outputTps: number | null; promptTps: number | null }[] };
 export interface MonitorState {
+  basalt?: BasaltMonitor | null;
   telemetry?: { throughput: string; thermals: string; memory: string; system?:string; context?: string; ttftMs?: number | null };
   phase: 'idle' | 'reading' | 'thinking' | 'generating' | 'loading' | 'error';
   phaseLabel: string;
